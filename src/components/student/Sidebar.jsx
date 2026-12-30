@@ -37,7 +37,7 @@ const NAV_GROUPS = [
   },
 ];
 
-const Sidebar = ({ activeSection, setActiveSection, onLogout, profileData, isOpen, onClose }) => {
+const Sidebar = ({ activeSection, setActiveSection, onLogout, profileData, isOpen, isHidden, onClose }) => {
   const { currentUser } = useContext(AppContext);
   const fullName = currentUser?.fullName || profileData?.fullName || 'Student';
 
@@ -50,6 +50,7 @@ const Sidebar = ({ activeSection, setActiveSection, onLogout, profileData, isOpe
       onNavigate={setActiveSection}
       onLogout={onLogout}
       isOpen={isOpen}
+      isHidden={isHidden}
       onClose={onClose}
     />
   );

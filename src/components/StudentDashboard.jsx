@@ -13,13 +13,19 @@ import AttendanceInsights from './student/AttendanceInsights';
 import HelpCenter from './student/HelpCenter';
 import AIAssistant from './student/AIAssistant';
 import { PortalError, PortalLoading } from './dashboard/PortalStates';
+import usePortalSidebar from '../lib/usePortalSidebar';
 
 const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
   const [activeSection, setActiveSection] = useState('overview'); 
   const [profileData, setProfileData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const {
+    isOpen: isSidebarOpen,
+    isHidden: isSidebarHidden,
+    toggleSidebar,
+    closeSidebar,
+  } = usePortalSidebar();
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -92,7 +98,7 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
     <div className="portal-layout">
       <div
         className={`portal-backdrop${isSidebarOpen ? ' is-visible' : ''}`}
-        onClick={() => setIsSidebarOpen(false)}
+        onClick={closeSidebar}
         aria-hidden="true"
       />
       <Sidebar
@@ -101,7 +107,8 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
         onLogout={onLogout}
         profileData={profileData}
         isOpen={isSidebarOpen}
-        onClose={() => setIsSidebarOpen(false)}
+        isHidden={isSidebarHidden}
+        onClose={closeSidebar}
       />
 
       <main className={`portal-main${isImmersive ? ' portal-main--flush' : ''}`}>
@@ -110,7 +117,7 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
           setActiveSection={setActiveSection}
           onLogout={onLogout}
           profileData={profileData}
-          onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+          onToggleSidebar={toggleSidebar}
         />
         <div className={`portal-content${isImmersive ? ' portal-content--flush' : ''}`}>
           {renderSection()}

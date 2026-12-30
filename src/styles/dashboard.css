@@ -135,6 +135,11 @@ body.portal-sidebar-resizing * {
   .portal-sidebar.is-mini .portal-logout span {
     display: none;
   }
+
+  .portal-sidebar.is-hidden,
+  .portal-sidebar.is-hidden + .portal-sidebar__resizer {
+    display: none;
+  }
 }
 
 .portal-sidebar__mobile-head {
@@ -378,7 +383,7 @@ body.portal-sidebar-resizing * {
 }
 
 .portal-menu-btn {
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;

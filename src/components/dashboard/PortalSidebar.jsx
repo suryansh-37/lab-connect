@@ -45,6 +45,7 @@ const PortalSidebar = ({
   onNavigate,
   onLogout,
   isOpen = false,
+  isHidden = false,
   onClose,
 }) => {
   const reduceMotion = useReducedMotion();
@@ -129,7 +130,7 @@ const PortalSidebar = ({
   return (
     <>
       <aside
-        className={`portal-sidebar${isOpen ? ' is-open' : ''}${isMini ? ' is-mini' : ''}${isResizing ? ' is-resizing' : ''}`}
+        className={`portal-sidebar${isOpen ? ' is-open' : ''}${isHidden ? ' is-hidden' : ''}${isMini ? ' is-mini' : ''}${isResizing ? ' is-resizing' : ''}`}
         aria-label={`${portalLabel} navigation`}
         style={{ '--portal-sidebar-width': `${sidebarWidth}px` }}
       >

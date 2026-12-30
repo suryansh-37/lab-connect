@@ -245,7 +245,8 @@ const PortalTopNav = ({
             type="button"
             className="portal-menu-btn"
             onClick={onToggleSidebar}
-            aria-label="Open navigation"
+            aria-label="Toggle navigation"
+            title="Toggle navigation"
           >
             <Menu size={18} />
           </button>

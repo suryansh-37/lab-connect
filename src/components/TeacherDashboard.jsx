@@ -19,12 +19,18 @@ import ResourceRoom from './teacher/ResourceRoom';
 import TempLabSession from './teacher/TempLabSession';
 import GroupChat from './GroupChat';
 import { PortalError, PortalLoading } from './dashboard/PortalStates';
+import usePortalSidebar from '../lib/usePortalSidebar';
 
 const TeacherDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const { currentUser } = useContext(AppContext);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const {
+    isOpen: isSidebarOpen,
+    isHidden: isSidebarHidden,
+    toggleSidebar,
+    closeSidebar,
+  } = usePortalSidebar();
   const [activeSection, setActiveSection] = useState(() => {
     if (window.location.pathname.startsWith('/teacher-dashboard/')) {
       const section = window.location.pathname.split('/teacher-dashboard/')[1];
@@ -139,7 +145,7 @@ const TeacherDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
     <div className="portal-layout">
       <div
         className={`portal-backdrop${isSidebarOpen ? ' is-visible' : ''}`}
-        onClick={() => setIsSidebarOpen(false)}
+        onClick={closeSidebar}
         aria-hidden="true"
       />
       <Sidebar
@@ -148,7 +154,8 @@ const TeacherDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
         onLogout={onLogout}
         profileData={profileData}
         isOpen={isSidebarOpen}
-        onClose={() => setIsSidebarOpen(false)}
+        isHidden={isSidebarHidden}
+        onClose={closeSidebar}
       />
 
       <main className={`portal-main${isImmersive ? ' portal-main--flush' : ''}`}>
@@ -157,7 +164,7 @@ const TeacherDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
           setActiveSection={setActiveSection}
           onLogout={onLogout}
           profileData={profileData}
-          onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+          onToggleSidebar={toggleSidebar}
         />
 
         <div className={`portal-content${isImmersive ? ' portal-content--flush' : ''}`}>
