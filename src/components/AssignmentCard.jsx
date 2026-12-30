@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../config/api';
 import { AppContext } from '../context/AppContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { staggerItem } from '../lib/motion';
 import Avatar from './ui/Avatar';
 import Button from './ui/Button';
@@ -43,6 +44,7 @@ const toDateInputValue = (value) => {
 
 const AssignmentCard = ({ assignment, role, profileData }) => {
   const { assignments, setAssignments } = useContext(AppContext);
+  const confirm = useConfirm();
   const assignmentKey = assignment._id || assignment.id;
   const studentId = profileData?._id || profileData?.id;
   const maxPoints = assignment.points || 100;
@@ -139,6 +141,14 @@ const AssignmentCard = ({ assignment, role, profileData }) => {
   };
 
   const handleDeleteAssignment = async () => {
+    const confirmed = await confirm({
+      title: 'Delete assignment?',
+      message: `"${assignment.title}" will be removed. Student submissions for this assignment will also be deleted.`,
+      confirmLabel: 'Delete assignment',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       setIsDeleting(true);
       const res = await apiFetch(`/api/assignments/${assignmentKey}`, {

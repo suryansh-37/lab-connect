@@ -20,6 +20,7 @@ import { isTemporarySession, normalizeSessionTitle } from '../../lib/sessions';
 import Alert from '../ui/Alert';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+import { useConfirm } from '../../context/ConfirmContext';
 import Card from '../ui/Card';
 import EmptyState from '../ui/EmptyState';
 import { Field, Input } from '../ui/Field';
@@ -31,6 +32,7 @@ const cleanTitle = normalizeSessionTitle;
 
 const TempLabSession = ({ onOpenInternalChat, onOpenRoom }) => {
   const { currentUser } = useContext(AppContext);
+  const confirm = useConfirm();
   const [sessions, setSessions] = useState([]);
   const [isFetching, setIsFetching] = useState(true);
   const [fetchError, setFetchError] = useState('');
@@ -110,9 +112,13 @@ const TempLabSession = ({ onOpenInternalChat, onOpenRoom }) => {
   };
 
   const handleDelete = async (session) => {
-    const confirmed = window.confirm(
-      `Delete "${cleanTitle(session.title)}"? Students will no longer be able to join with this OTP.`,
-    );
+    const confirmed = await confirm({
+      title: 'Delete temporary session?',
+      message: `"${cleanTitle(session.title)}" will be removed. Students will no longer be able to join with this OTP.`,
+      confirmLabel: 'Delete session',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
     if (!confirmed) return;
     setDeletingId(session._id);
     setActionError('');

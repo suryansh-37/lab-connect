@@ -28,6 +28,7 @@ import Avatar from './ui/Avatar';
 import Badge from './ui/Badge';
 import Button from './ui/Button';
 import Card from './ui/Card';
+import { useConfirm } from '../context/ConfirmContext';
 import EmptyState from './ui/EmptyState';
 import { Field, Input, Textarea } from './ui/Field';
 import IconButton from './ui/IconButton';
@@ -81,6 +82,7 @@ const hasRealAttachment = (post) =>
 
 const ClassStream = ({ subject, onBack, onOpenRoom }) => {
   const { classId } = useParams();
+  const confirm = useConfirm();
   const [classData, setClassData] = useState(null);
   const [activeTab, setActiveTab] = useState('stream');
   const [uploadedPosts, setUploadedPosts] = useState([]);
@@ -364,9 +366,15 @@ const ClassStream = ({ subject, onBack, onOpenRoom }) => {
   };
 
   const handleDeletePost = async (id, isAnnouncement) => {
-    const confirmDelete = window.confirm(
-      isAnnouncement ? 'Delete this announcement?' : 'Delete this assignment? Student submissions will also be removed.',
-    );
+    const confirmDelete = await confirm({
+      title: isAnnouncement ? 'Delete announcement?' : 'Delete assignment?',
+      message: isAnnouncement
+        ? 'This announcement will be removed from the class stream.'
+        : 'This assignment will be removed. Student submissions will also be deleted.',
+      confirmLabel: isAnnouncement ? 'Delete announcement' : 'Delete assignment',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
     if (!confirmDelete) return;
     setDeletingPostId(id);
     setFeedNotice(null);
@@ -398,7 +406,13 @@ const ClassStream = ({ subject, onBack, onOpenRoom }) => {
   };
 
   const handleRemoveStudent = async (studentId) => {
-    const confirmRemove = window.confirm('Remove this student from the class?');
+    const confirmRemove = await confirm({
+      title: 'Remove student?',
+      message: 'This student will be removed from the class and lose access to its stream, assignments, and resources.',
+      confirmLabel: 'Remove student',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
     if (!confirmRemove) return;
     const targetClassId = classId || classData?._id;
     if (!targetClassId || !studentId) return;

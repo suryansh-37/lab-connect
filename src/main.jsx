@@ -6,6 +6,7 @@ import { MotionConfig } from 'framer-motion'
 import App from './App.jsx'
 import './index.css'
 import { AppProvider } from './context/AppContext.jsx'
+import { ConfirmProvider } from './components/ui/ConfirmDialog.jsx'
 import { BrowserRouter } from 'react-router-dom'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
@@ -13,7 +14,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <BrowserRouter>
       <MotionConfig reducedMotion="user">
         <AppProvider>
-          <App />
+          <ConfirmProvider>
+            <App />
+          </ConfirmProvider>
         </AppProvider>
       </MotionConfig>
     </BrowserRouter>

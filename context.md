@@ -75,9 +75,10 @@ server.js                      Express app, all API routes, DB connect, demo see
 scripts/start-dev.mjs          Starts server + client together
 vite.config.js                 Vite config (host 127.0.0.1, port 5173)
 vercel.json                    Vercel SPA rewrite: all paths -> /index.html (fixes 404 on deep links)
-src/main.jsx                   Entry: BrowserRouter > MotionConfig(reducedMotion="user") > AppProvider > App
+src/main.jsx                   Entry: BrowserRouter > MotionConfig(reducedMotion="user") > AppProvider > ConfirmProvider > App
 src/App.jsx                    View switching, routing, theme, login/logout, back-button guards
 src/context/AppContext.jsx     currentUser (persisted in sessionStorage) + mock assignments/meetings
+src/context/ConfirmContext.js  useConfirm hook + context for the app-wide CSS confirm dialog
 src/config/api.js              API_BASE_URL export + apiFetch / authHeaders helpers
 src/config/jitsi.js            JITSI_DOMAIN, JITSI_DOMAINS + isJitsiHost (Jitsi host detection/remap)
 src/lib/sessions.js            Session helpers: temp-session filtering, title cleanup, live-window detection, live-first sorting
@@ -96,7 +97,7 @@ src/components/dashboard/      Shared portal chrome: PortalSidebar, PortalTopNav
                                (loading/error)
 src/components/ui/             Design-system UI kit: Button, IconButton, Card, PopCard (compat wrapper),
                                Badge, Avatar, Field/Input/Textarea/Select, Alert, PageHeader, StatCard,
-                               EmptyState, Skeleton, Tabs, Logo
+                               EmptyState, Skeleton, Tabs, Logo, ConfirmDialog (ConfirmProvider)
 src/components/student/        Sidebar, TopNav, Overview, ResourceLibrary, AssignmentsView,
                                Gradebook, Communications, CalendarView, MeetingsView,
                                AttendanceInsights, HelpCenter, AIAssistant (all migrated)

@@ -5,6 +5,7 @@ import { AppContext } from './context/AppContext';
 import Logo from './components/ui/Logo';
 import Button from './components/ui/Button';
 import IconButton from './components/ui/IconButton';
+import { useConfirm } from './context/ConfirmContext';
 
 import Home from './components/Home';
 import AuthPage from './components/AuthPage';
@@ -17,6 +18,7 @@ import QuickJoin from './components/QuickJoin';
 
 function App() {
   const { currentUser, setCurrentUser } = useContext(AppContext);
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const [currentView, setCurrentView] = useState(() => {
     if (window.location.pathname.startsWith('/teacher-dashboard')) {
@@ -63,13 +65,19 @@ function App() {
     const path = isDashboard ? window.location.pathname : `#${currentView}`;
     window.history.replaceState({ view: currentView, userRole, activeSubject }, '', path);
     
-    const handlePopState = (event) => {
+    const handlePopState = async (event) => {
       if (event.state) {
         const { userRole: prevRole, currentView: prevView, activeSubject: prevSubject } = stateRef.current;
-        
+
         // Prevent accidental logout on browser back button
         if ((prevRole === 'Student' || prevRole === 'Teacher') && (!event.state || !event.state.userRole)) {
-           const confirmLogout = window.confirm("Are you sure you want to quit and log out?");
+           const confirmLogout = await confirm({
+             title: 'Leave LabConnect?',
+             message: 'Going back will log you out of your portal. Do you want to continue?',
+             confirmLabel: 'Log out and leave',
+             cancelLabel: 'Stay',
+             tone: 'danger',
+           });
            if (!confirmLogout) {
               const isDashboardView = prevView === 'student-dashboard' || prevView === 'teacher-dashboard';
               const backPath = isDashboardView ? `/${prevView}` : `#${prevView}`;
@@ -77,10 +85,16 @@ function App() {
               return;
            }
         }
-        
+
         // Prevent accidental exit for Quick Join guest sessions
         if (prevRole === 'Guest' && event.state.view === 'home') {
-           const confirmLeave = window.confirm("Are you sure you want to leave this session?");
+           const confirmLeave = await confirm({
+             title: 'Leave this session?',
+             message: 'You will leave the current guest session and return to the home page.',
+             confirmLabel: 'Leave session',
+             cancelLabel: 'Stay',
+             tone: 'danger',
+           });
            if (!confirmLeave) {
               window.history.pushState({ view: prevView, userRole: prevRole, activeSubject: prevSubject }, '', `#${prevView}`);
               return;
@@ -94,7 +108,7 @@ function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []); // Run only on mount
+  }, [confirm]); // Run only on mount
 
   const updateView = (view, newRole = userRole, newSubject = activeSubject) => {
     setCurrentView(view);
@@ -129,9 +143,15 @@ function App() {
     window.history.pushState({ view: roomType, userRole, activeSubject: subject }, '', path);
   }, [userRole]);
 
-  const handleBackToDashboard = useCallback(() => {
+  const handleBackToDashboard = useCallback(async () => {
     if (userRole === 'Guest') {
-      const confirmLeave = window.confirm("Are you sure you want to leave this session?");
+      const confirmLeave = await confirm({
+        title: 'Leave this session?',
+        message: 'You will leave the current guest session and return to the home page.',
+        confirmLabel: 'Leave session',
+        cancelLabel: 'Stay',
+        tone: 'danger',
+      });
       if (confirmLeave) {
         setUserRole(null);
         setUserName('');
@@ -146,10 +166,16 @@ function App() {
       setActiveSubject(null);
       navigate(dashboardPath);
     }
-  }, [userRole, navigate]);
+  }, [userRole, navigate, confirm]);
 
-  const handleLogout = useCallback(() => {
-    const confirmLogout = window.confirm("Are you sure you want to log out?");
+  const handleLogout = useCallback(async () => {
+    const confirmLogout = await confirm({
+      title: 'Log out?',
+      message: 'You will be returned to the home page and need to sign in again to access your portal.',
+      confirmLabel: 'Log out',
+      cancelLabel: 'Stay signed in',
+      tone: 'danger',
+    });
     if (confirmLogout) {
       setUserRole(null);
       setUserName('');
@@ -158,7 +184,7 @@ function App() {
       setActiveSubject(null);
       navigate('/');
     }
-  }, [navigate, setCurrentUser]);
+  }, [navigate, setCurrentUser, confirm]);
 
   const handleQuickJoinSubmit = (name, session) => {
     const title = typeof session === 'string' ? session : session?.title;

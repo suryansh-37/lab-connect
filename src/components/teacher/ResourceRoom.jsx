@@ -18,6 +18,7 @@ import { staggerContainer, staggerItem } from '../../lib/motion';
 import Alert from '../ui/Alert';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+import { useConfirm } from '../../context/ConfirmContext';
 import Card from '../ui/Card';
 import EmptyState from '../ui/EmptyState';
 import { Field, Input, Select, Textarea } from '../ui/Field';
@@ -37,6 +38,7 @@ const formatDate = (value) => {
 
 const ResourceRoom = () => {
   const { currentUser } = useContext(AppContext);
+  const confirm = useConfirm();
   const [resources, setResources] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -151,7 +153,13 @@ const ResourceRoom = () => {
   };
 
   const handleDelete = async (resource) => {
-    const confirmed = window.confirm(`Delete "${resource.title}"? Students will no longer see it.`);
+    const confirmed = await confirm({
+      title: 'Delete resource?',
+      message: `"${resource.title}" will be removed from the Resource Bank. Students will no longer see it.`,
+      confirmLabel: 'Delete resource',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
     if (!confirmed) return;
     setDeletingId(resource._id);
     setErrorMsg('');

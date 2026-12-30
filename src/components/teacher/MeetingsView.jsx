@@ -8,6 +8,7 @@ import MeetingCard from '../MeetingCard';
 import Alert from '../ui/Alert';
 import Button from '../ui/Button';
 import Card from '../ui/Card';
+import { useConfirm } from '../../context/ConfirmContext';
 import EmptyState from '../ui/EmptyState';
 import { Field, Input, Select } from '../ui/Field';
 import PageHeader from '../ui/PageHeader';
@@ -28,6 +29,7 @@ const DEFAULT_GROUPS = [
 ];
 
 const MeetingsView = ({ onOpenRoom }) => {
+  const confirm = useConfirm();
   const [meetings, setMeetings] = useState([]);
   const [newMeeting, setNewMeeting] = useState(EMPTY_MEETING);
   const [scheduleMode, setScheduleMode] = useState('now');
@@ -146,7 +148,13 @@ const MeetingsView = ({ onOpenRoom }) => {
   };
 
   const handleDelete = async (meeting) => {
-    const confirmed = window.confirm(`Delete "${meeting.title}"? Students will no longer see this session.`);
+    const confirmed = await confirm({
+      title: 'Delete meeting?',
+      message: `"${meeting.title}" will be removed. Students will no longer see this session.`,
+      confirmLabel: 'Delete meeting',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
     if (!confirmed) return;
 
     setDeletingId(meeting._id);
