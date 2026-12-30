@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { motion as Motion } from 'framer-motion';
-import { AlertCircle, ArrowLeft, ExternalLink, Loader2, RefreshCw, Video } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ExternalLink, Loader2, RefreshCw, ScreenShare, ScreenShareOff, Video } from 'lucide-react';
 import { JITSI_DOMAIN, JITSI_DOMAINS, isJitsiHost } from '../config/jitsi';
 import { AppContext } from '../context/AppContext';
 import Badge from './ui/Badge';
@@ -91,9 +91,22 @@ const VideoConference = ({ subject, onBack, userName }) => {
   );
   const [status, setStatus] = useState(target.kind === 'jitsi' ? 'loading' : 'idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const [mediaNotice, setMediaNotice] = useState('');
+  const [screenSharing, setScreenSharing] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const stageRef = useRef(null);
   const apiRef = useRef(null);
+  const autoFallbackRef = useRef(0);
+
+  const mediaSupport = useMemo(() => {
+    if (typeof window === 'undefined') return { secure: true, media: true, screen: true };
+    const devices = navigator.mediaDevices;
+    return {
+      secure: window.isSecureContext !== false,
+      media: Boolean(devices?.getUserMedia),
+      screen: Boolean(devices?.getDisplayMedia),
+    };
+  }, []);
 
   const displayName = currentUser?.fullName || userName || 'LabConnect User';
   const email = currentUser?.email || '';
@@ -158,22 +171,45 @@ const VideoConference = ({ subject, onBack, userName }) => {
             window.clearTimeout(slowTimer);
             slowTimer = null;
           }
+          autoFallbackRef.current = 0;
           setStatus('ready');
         });
         api.addListener('readyToClose', () => {
           if (!cancelled && onBack) onBack();
         });
+        api.addListener('screenSharingStatusChanged', (payload) => {
+          if (!cancelled) setScreenSharing(Boolean(payload?.on));
+        });
+        api.addListener('cameraError', (payload) => {
+          if (!cancelled) {
+            setMediaNotice(`Camera unavailable: ${payload?.message || payload?.type || 'permission denied'}.`);
+          }
+        });
+        api.addListener('micError', (payload) => {
+          if (!cancelled) {
+            setMediaNotice(`Microphone unavailable: ${payload?.message || payload?.type || 'permission denied'}.`);
+          }
+        });
+        api.addListener('videoConferenceLeft', () => {
+          if (!cancelled) setScreenSharing(false);
+        });
 
-        if (!cancelled) setStatus('ready');
         slowTimer = window.setTimeout(() => {
           if (!cancelled) setStatus('slow');
         }, SLOW_CONNECTION_MS);
       } catch (err) {
         console.error('Failed to start Jitsi meeting:', err);
-        if (!cancelled) {
-          setErrorMessage(err.message || 'Unable to start the video call.');
-          setStatus('error');
+        if (cancelled) return;
+        const currentIndex = Math.max(JITSI_DOMAINS.indexOf(activeDomain), -1);
+        const fallbackDomain = JITSI_DOMAINS[currentIndex + 1];
+        if (fallbackDomain && autoFallbackRef.current < JITSI_DOMAINS.length - 1) {
+          autoFallbackRef.current += 1;
+          setStatus('loading');
+          setActiveDomain(fallbackDomain);
+          return;
         }
+        setErrorMessage(err.message || 'Unable to start the video call.');
+        setStatus('error');
       }
     };
 
@@ -188,16 +224,31 @@ const VideoConference = ({ subject, onBack, userName }) => {
   }, [target, activeDomain, displayName, email, onBack, attempt]);
 
   const handleRetry = () => {
+    autoFallbackRef.current = 0;
     setErrorMessage('');
     setStatus('loading');
     setAttempt((value) => value + 1);
   };
 
   const handleSwitchDomain = () => {
+    autoFallbackRef.current = 0;
     setActiveDomain(nextDomain);
     setErrorMessage('');
     setStatus('loading');
     setAttempt((value) => value + 1);
+  };
+
+  const handleToggleScreenShare = () => {
+    if (target.kind !== 'jitsi') return;
+    if (!mediaSupport.screen) {
+      setMediaNotice('Screen sharing is not available in this browser. Use Chrome or Edge over HTTPS/localhost.');
+      return;
+    }
+    try {
+      apiRef.current?.executeCommand('toggleShareScreen');
+    } catch (err) {
+      setMediaNotice(err?.message || 'Unable to start screen sharing.');
+    }
   };
 
   if (target.kind === 'external') {
@@ -270,16 +321,42 @@ const VideoConference = ({ subject, onBack, userName }) => {
           <span>{target.label || 'Live video class'}</span>
           <Badge tone="success" dot>Live</Badge>
         </div>
-        <a
-          className="ui-btn ui-btn--secondary ui-btn--sm"
-          href={openUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Open in new tab
-          <ExternalLink size={14} />
-        </a>
+        <div className="video-call__actions">
+          <Button
+            variant={screenSharing ? 'primary' : 'secondary'}
+            size="sm"
+            iconLeft={screenSharing ? <ScreenShareOff size={14} /> : <ScreenShare size={14} />}
+            onClick={handleToggleScreenShare}
+            disabled={status !== 'ready'}
+          >
+            {screenSharing ? 'Stop sharing' : 'Share screen'}
+          </Button>
+          <a
+            className="ui-btn ui-btn--secondary ui-btn--sm"
+            href={openUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open in new tab
+            <ExternalLink size={14} />
+          </a>
+        </div>
       </div>
+
+      {(!mediaSupport.secure || !mediaSupport.media || !mediaSupport.screen || mediaNotice) && (
+        <div className="video-call__notice" role="status">
+          <AlertCircle size={14} />
+          <span>
+            {!mediaSupport.secure &&
+              'Camera, microphone and screen sharing are blocked because this page is not on HTTPS or localhost. '}
+            {mediaSupport.secure && !mediaSupport.media &&
+              'This browser does not expose camera or microphone access. '}
+            {mediaSupport.secure && mediaSupport.media && !mediaSupport.screen &&
+              'This browser does not support screen sharing. Use Chrome or Edge. '}
+            {mediaNotice}
+          </span>
+        </div>
+      )}
 
       <div className="video-call__stage">
         <div ref={stageRef} className="video-call__frame" />

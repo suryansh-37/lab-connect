@@ -20,6 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { API_BASE_URL, apiFetch } from '../config/api';
+import { JITSI_DOMAIN } from '../config/jitsi';
+import { isTemporarySession } from '../lib/sessions';
 import { staggerContainer } from '../lib/motion';
 import Alert from './ui/Alert';
 import Avatar from './ui/Avatar';
@@ -267,6 +269,50 @@ const ClassStream = ({ subject, onBack, onOpenRoom }) => {
     } catch (err) {
       console.error('Unable to copy join code', err);
     }
+  };
+
+  const openClassMeeting = async () => {
+    if (!isTeacher || !activeSubject) {
+      onOpenRoom('video', activeSubject);
+      return;
+    }
+    const slug =
+      activeSubject
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'class';
+    const roomLink = `https://${JITSI_DOMAIN}/labconnect-class-${slug}`;
+    try {
+      const sessionsRes = await apiFetch('/api/sessions');
+      const sessions = sessionsRes.ok ? await sessionsRes.json() : [];
+      const existing = Array.isArray(sessions)
+        ? sessions.find((session) => !isTemporarySession(session) && session.link === roomLink)
+        : null;
+      if (existing?.link) {
+        onOpenRoom('video', existing.link);
+        return;
+      }
+      const createRes = await apiFetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `${activeSubject} Live`,
+          classGroup: activeSubject,
+          link: roomLink,
+        }),
+      });
+      if (createRes.ok) {
+        const session = await createRes.json();
+        if (session?.link) {
+          onOpenRoom('video', session.link);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error('Unable to start the class meeting:', err);
+    }
+    onOpenRoom('video', roomLink);
   };
 
   const handlePostAnnouncement = async (event) => {
@@ -585,9 +631,9 @@ const ClassStream = ({ subject, onBack, onOpenRoom }) => {
             variant="secondary"
             size="sm"
             iconLeft={<Video size={15} />}
-            onClick={() => onOpenRoom('video', activeSubject)}
+            onClick={openClassMeeting}
           >
-            Meet
+            {isTeacher ? 'Start live' : 'Join live'}
           </Button>
         </div>
       </div>
@@ -634,16 +680,17 @@ const ClassStream = ({ subject, onBack, onOpenRoom }) => {
                 </div>
               </div>
               <p className="stream-side-card__text">
-                Video calling isn&apos;t available yet. Open the meeting room to see what&apos;s
-                planned, or use Temporary lab sessions for external links.
+                {isTeacher
+                  ? 'Start the live video room for this class. Students can join it from here or from Live Classes.'
+                  : 'Join your class video room when your instructor is live.'}
               </p>
               <Button
                 variant="secondary"
                 fullWidth
                 iconLeft={<Video size={15} />}
-                onClick={() => onOpenRoom('video', activeSubject)}
+                onClick={openClassMeeting}
               >
-                Open meeting room
+                {isTeacher ? 'Start class meeting' : 'Join class meeting'}
               </Button>
             </Card>
 
