@@ -86,6 +86,8 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
     }
   };
 
+  const isImmersive = activeSection === 'communications';
+
   return (
     <div className="portal-layout">
       <div
@@ -102,7 +104,7 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
         onClose={() => setIsSidebarOpen(false)}
       />
 
-      <main className="portal-main">
+      <main className={`portal-main${isImmersive ? ' portal-main--flush' : ''}`}>
         <TopNav
           activeSection={activeSection}
           setActiveSection={setActiveSection}
@@ -110,7 +112,7 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
           profileData={profileData}
           onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         />
-        <div className="portal-content">
+        <div className={`portal-content${isImmersive ? ' portal-content--flush' : ''}`}>
           {renderSection()}
         </div>
       </main>

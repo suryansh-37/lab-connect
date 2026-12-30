@@ -2428,7 +2428,7 @@
 .comms-shell {
   display: grid;
   grid-template-columns:
-    clamp(210px, var(--comms-inbox-width, clamp(250px, 28%, 330px)), 420px)
+    clamp(200px, var(--comms-inbox-width, clamp(220px, 22%, 280px)), 420px)
     11px
     minmax(0, 1fr);
   width: 100%;
@@ -5566,7 +5566,7 @@ body.comms-is-resizing * {
 @media (max-width: 900px) {
   .comms-shell {
     grid-template-columns:
-      clamp(190px, var(--comms-inbox-width, 220px), 420px)
+      clamp(190px, var(--comms-inbox-width, 200px), 420px)
       11px
       minmax(0, 1fr);
   }

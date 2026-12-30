@@ -65,7 +65,7 @@ const formatFileSize = (bytes) => {
 
 const MESSAGE_PAGE_SIZE = 30;
 const INBOX_WIDTH_STORAGE_KEY = 'labconnect:comms-inbox-width';
-const MIN_INBOX_WIDTH = 210;
+const MIN_INBOX_WIDTH = 200;
 const MAX_INBOX_WIDTH = 420;
 
 const clampInboxWidth = (value) => Math.min(Math.max(Math.round(value), MIN_INBOX_WIDTH), MAX_INBOX_WIDTH);
@@ -479,7 +479,7 @@ const CommunicationsHub = ({ profileData, immersive = false }) => {
         aria-label="Resize conversation list"
         aria-valuemin={MIN_INBOX_WIDTH}
         aria-valuemax={MAX_INBOX_WIDTH}
-        aria-valuenow={inboxWidth ?? 300}
+        aria-valuenow={inboxWidth ?? 260}
         tabIndex={0}
         title="Drag to resize · double-click to reset"
         onPointerDown={handleResizeStart}
