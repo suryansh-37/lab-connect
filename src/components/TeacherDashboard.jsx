@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useContext } from 'react';
+import { motion as Motion } from 'framer-motion';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { API_BASE_URL } from '../config/api';
+import { EASE } from '../lib/motion';
 import Sidebar from './teacher/Sidebar';
 import TopNav from './teacher/TopNav';
 import Overview from './teacher/Overview';
@@ -168,7 +170,15 @@ const TeacherDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
         />
 
         <div className={`portal-content${isImmersive ? ' portal-content--flush' : ''}`}>
-          {renderSection()}
+          <Motion.div
+            key={activeSection}
+            className={`portal-section${isImmersive ? ' portal-section--flush' : ''}`}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, ease: EASE }}
+          >
+            {renderSection()}
+          </Motion.div>
         </div>
       </main>
     </div>

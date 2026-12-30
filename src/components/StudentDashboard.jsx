@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { motion as Motion } from 'framer-motion';
 import { API_BASE_URL } from '../config/api';
+import { EASE } from '../lib/motion';
 import Sidebar from './student/Sidebar';
 import TopNav from './student/TopNav';
 import Overview from './student/Overview';
@@ -120,7 +122,15 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
           onToggleSidebar={toggleSidebar}
         />
         <div className={`portal-content${isImmersive ? ' portal-content--flush' : ''}`}>
-          {renderSection()}
+          <Motion.div
+            key={activeSection}
+            className={`portal-section${isImmersive ? ' portal-section--flush' : ''}`}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, ease: EASE }}
+          >
+            {renderSection()}
+          </Motion.div>
         </div>
       </main>
     </div>
