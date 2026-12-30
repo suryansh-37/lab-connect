@@ -40,10 +40,12 @@ Follow these steps to run the project locally.
 3. **Configure Environment Variables:**
    Create a `.env` file in the root directory and add your database credentials and API keys. 
    *(Note: .env is in .gitignore, so it won't be pushed to GitHub)*
-   ```env
-   MONGODB_URI=your_mongodb_connection_string
-   PORT=5000
-   VITE_GEMINI_API_KEY=your_gemini_api_key
+    ```env
+    MONGODB_URI=your_mongodb_connection_string
+    JWT_SECRET=your_long_random_jwt_secret
+    PORT=5000
+    VITE_API_URL=http://127.0.0.1:5000
+    VITE_GEMINI_API_KEY=your_gemini_api_key
 
 4. **Run the app**
     ```bash

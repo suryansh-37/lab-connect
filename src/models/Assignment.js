@@ -10,7 +10,11 @@ const assignmentSchema = new mongoose.Schema({
       studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
       fileUrl: { type: String, required: true },
       fileName: { type: String },
-      submittedAt: { type: Date, default: Date.now }
+      submittedAt: { type: Date, default: Date.now },
+      score: { type: Number },
+      feedback: { type: String },
+      graded: { type: Boolean, default: false },
+      gradedAt: { type: Date }
     }
   ],
   className: { type: String, required: true },
@@ -19,6 +23,7 @@ const assignmentSchema = new mongoose.Schema({
   fileSize: { type: String },
   fileData: { type: String },
   uploadedBy: { type: String, default: 'Instructor' },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   points: { type: Number, default: 100 }
 }, { timestamps: true });
 

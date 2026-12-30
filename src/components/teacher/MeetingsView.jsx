@@ -1,130 +1,407 @@
-import React, { useState, useEffect } from 'react';
-import { API_BASE_URL } from '../../config/api';
-import { motion, AnimatePresence } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { Video, Edit2, AlertTriangle, AlertCircle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import { AlertCircle, CalendarDays, CalendarPlus, RefreshCw, Video, Zap } from 'lucide-react';
+import { apiFetch } from '../../config/api';
+import { staggerContainer } from '../../lib/motion';
+import { isTemporarySession, sortSessionsByLive } from '../../lib/sessions';
+import MeetingCard from '../MeetingCard';
+import Alert from '../ui/Alert';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import { Field, Input, Select } from '../ui/Field';
+import PageHeader from '../ui/PageHeader';
 
-const MeetingsView = () => {
+const EMPTY_MEETING = {
+  title: '',
+  classGroup: 'General',
+  date: '',
+  time: '',
+  link: '',
+};
+
+const DEFAULT_GROUPS = [
+  'General',
+  'Bio 101 - Group A',
+  'Bio 101 - Group B',
+  'Chem 201 - Advanced',
+];
+
+const MeetingsView = ({ onOpenRoom }) => {
   const [meetings, setMeetings] = useState([]);
-  const [newMeeting, setNewMeeting] = useState({ _id: null, title: '', classGroup: 'Bio 101 - Group A', date: '', time: '', link: '' });
+  const [newMeeting, setNewMeeting] = useState(EMPTY_MEETING);
+  const [scheduleMode, setScheduleMode] = useState('now');
+  const [editingId, setEditingId] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(true);
+  const [deletingId, setDeletingId] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   const fetchMeetings = async () => {
-      try {
-          const res = await fetch(`${API_BASE_URL}/api/sessions`);
-          const data = await res.json();
-          if (res.ok) setMeetings(data);
-      } catch (err) {
-          setErrorMsg("Failed to synchronize active sessions from backend server.");
-      }
-  };
-
-  useEffect(() => {
-      fetchMeetings();
-  }, []);
-
-  const handleSave = async (e) => {
-    e.preventDefault();
-    if (!newMeeting.title) return;
-    setIsLoading(true);
-    
+    setIsFetching(true);
+    setErrorMsg('');
     try {
-        if (newMeeting._id) {
-            // Technically just local array update since backend PUT wasn't built yet, but we will mock update for now
-            setMeetings(meetings.map(m => m._id === newMeeting._id ? newMeeting : m));
-        } else {
-            const res = await fetch(`${API_BASE_URL}/api/sessions`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...newMeeting, createdBy: 'Class Admin' })
-            });
-            if (res.ok) fetchMeetings();
-        }
-        setNewMeeting({ _id: null, title: '', classGroup: 'Bio 101 - Group A', date: '', time: '', link: '' });
-    } catch(e) {
-        setErrorMsg("Failed to communicate session to MongoDB.");
+      const res = await apiFetch('/api/sessions');
+      if (!res.ok) throw new Error('Failed to synchronize active sessions.');
+      const data = await res.json();
+      setMeetings(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Failed to fetch sessions:', err);
+      setErrorMsg('Failed to synchronize active sessions from the server.');
     } finally {
-        setIsLoading(false);
+      setIsFetching(false);
     }
   };
 
-  const handleDelete = async (id) => {
-      try {
-          const res = await fetch(`${API_BASE_URL}/api/sessions/${id}`, { method: 'DELETE' });
-          if (res.ok) fetchMeetings();
-      } catch(e) {
-          setErrorMsg("Could not delete from database.");
+  useEffect(() => {
+    fetchMeetings();
+  }, []);
+
+  const liveMeetings = useMemo(
+    () => sortSessionsByLive(meetings.filter((meeting) => !isTemporarySession(meeting))),
+    [meetings]
+  );
+
+  const classGroups = useMemo(
+    () => Array.from(new Set([...DEFAULT_GROUPS, ...liveMeetings.map((m) => m.classGroup).filter(Boolean)])),
+    [liveMeetings]
+  );
+
+  const resetForm = () => {
+    setNewMeeting(EMPTY_MEETING);
+    setEditingId(null);
+    setScheduleMode('now');
+  };
+
+  const handleEdit = (meeting) => {
+    setEditingId(meeting._id);
+    setScheduleMode('later');
+    setNewMeeting({
+      title: meeting.title || '',
+      classGroup: meeting.classGroup || 'General',
+      date: meeting.date || '',
+      time: meeting.time || '',
+      link: meeting.link || '',
+    });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleSave = async (event) => {
+    event.preventDefault();
+    if (!newMeeting.title.trim()) {
+      setErrorMsg('A meeting title is required.');
+      return;
+    }
+    if (scheduleMode === 'later' && (!newMeeting.date || !newMeeting.time)) {
+      setErrorMsg('Choose a date and time, or switch to "Start live now".');
+      return;
+    }
+    setIsLoading(true);
+    setErrorMsg('');
+
+    const payload = {
+      ...newMeeting,
+      date: scheduleMode === 'now' ? '' : newMeeting.date,
+      time: scheduleMode === 'now' ? '' : newMeeting.time,
+    };
+
+    try {
+      let savedSession = null;
+      if (editingId) {
+        const res = await apiFetch(`/api/sessions/${editingId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.message || 'Failed to update the meeting.');
+        }
+        savedSession = await res.json().catch(() => null);
+      } else {
+        const res = await apiFetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.message || 'Failed to schedule the meeting.');
+        }
+        savedSession = await res.json().catch(() => null);
       }
+      await fetchMeetings();
+      resetForm();
+      if (scheduleMode === 'now' && savedSession?.link && onOpenRoom) {
+        onOpenRoom('video', savedSession.link);
+      }
+    } catch (err) {
+      console.error('Failed to save meeting:', err);
+      setErrorMsg(err.message || 'Failed to communicate session to the server.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDelete = async (meeting) => {
+    const confirmed = window.confirm(`Delete "${meeting.title}"? Students will no longer see this session.`);
+    if (!confirmed) return;
+
+    setDeletingId(meeting._id);
+    setErrorMsg('');
+    try {
+      const res = await apiFetch(`/api/sessions/${meeting._id}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error('Could not delete the meeting.');
+      setMeetings((prev) => prev.filter((item) => item._id !== meeting._id));
+      if (editingId === meeting._id) resetForm();
+    } catch (err) {
+      console.error('Failed to delete meeting:', err);
+      setErrorMsg('Could not delete the meeting from the database.');
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem' }}>
-          <h1 style={{ fontSize: '2.2rem', fontWeight: 800 }}>Live Classroom Meetings</h1>
-      </div>
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Classroom"
+        title="Live Classroom Meetings"
+        subtitle="Start or schedule live class sessions with a built-in video room. Students see them in Live Classes and get a live notification when you start. For OTP-gated ad-hoc rooms, use Temp Lab."
+      />
 
-      {errorMsg && <div style={{ background: '#fee2e2', color: '#ef4444', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}><AlertCircle size={18}/> {errorMsg}</div>}
+      {errorMsg && (
+        <Alert
+          tone="danger"
+          icon={<AlertCircle size={16} />}
+          className="screen-alert"
+        >
+          <div className="calendar-alert">
+            <span>{errorMsg}</span>
+            {isFetching === false && (
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<RefreshCw size={14} />}
+                onClick={fetchMeetings}
+              >
+                Retry
+              </Button>
+            )}
+          </div>
+        </Alert>
+      )}
 
-      <div className="responsive-grid-split">
-        
-        {/* CREATE PORTAL */}
-        <PopCard style={{ height: 'fit-content' }}>
-          <h2 style={{ marginBottom: '1.5rem' }}>{newMeeting._id ? 'Edit Meeting' : 'Schedule Meeting'}</h2>
-          <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
-             <input type="text" placeholder="Title" value={newMeeting.title} onChange={e => setNewMeeting({...newMeeting, title: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)' }} required />
-             
-             <select value={newMeeting.classGroup} onChange={e => setNewMeeting({...newMeeting, classGroup: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)', background: 'white' }}>
-               <option value="General">Global / General</option>
-               <option value="Bio 101 - Group A">Bio 101 - Group A</option>
-               <option value="Bio 101 - Group B">Bio 101 - Group B</option>
-               <option value="Chem 201 - Advanced">Chem 201 - Advanced</option>
-             </select>
+      <div className="workspace-grid">
+        <Card className="panel-card">
+          <div className="panel-card__head">
+            <h2>{editingId ? 'Edit meeting' : 'Start a live meeting'}</h2>
+            <p>
+              {editingId
+                ? 'Update the details below, then save your changes.'
+                : 'Start a room right now, or schedule it for a later date and time. A Jitsi video room is created automatically.'}
+            </p>
+          </div>
 
-             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-               <input type="date" value={newMeeting.date} onChange={e => setNewMeeting({...newMeeting, date: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)', flex: 1, minWidth: '130px' }} required />
-               <input type="time" value={newMeeting.time} onChange={e => setNewMeeting({...newMeeting, time: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)', flex: 1, minWidth: '130px' }} required />
-             </div>
-             
-             <input type="url" placeholder="Direct Zoom/Meet Link" value={newMeeting.link} onChange={e => setNewMeeting({...newMeeting, link: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)' }} required />
-             
-             <button type="submit" className="btn primary-btn full-width" disabled={isLoading}>{isLoading ? 'Saving...' : (newMeeting._id ? 'Update' : 'Schedule Live')}</button>
+          <form className="form-stack" onSubmit={handleSave}>
+            <Field label="Title" htmlFor="meeting-title">
+              <Input
+                id="meeting-title"
+                type="text"
+                placeholder="e.g. Physics Q&A Review"
+                value={newMeeting.title}
+                onChange={(event) =>
+                  setNewMeeting((prev) => ({ ...prev, title: event.target.value }))
+                }
+                required
+              />
+            </Field>
+
+            <Field label="Class group" htmlFor="meeting-group">
+              <Select
+                id="meeting-group"
+                value={newMeeting.classGroup}
+                onChange={(event) =>
+                  setNewMeeting((prev) => ({ ...prev, classGroup: event.target.value }))
+                }
+              >
+                {classGroups.map((group) => (
+                  <option key={group} value={group}>
+                    {group === 'General' ? 'Global / General' : group}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <div className="meeting-mode" role="group" aria-label="Meeting timing">
+              <button
+                type="button"
+                className={`meeting-mode__option${scheduleMode === 'now' ? ' is-active' : ''}`}
+                aria-pressed={scheduleMode === 'now'}
+                onClick={() => setScheduleMode('now')}
+              >
+                <Zap size={16} />
+                <span>
+                  <strong>Start live now</strong>
+                  <small>Open a room immediately — no date or time needed</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`meeting-mode__option${scheduleMode === 'later' ? ' is-active' : ''}`}
+                aria-pressed={scheduleMode === 'later'}
+                onClick={() => setScheduleMode('later')}
+              >
+                <CalendarDays size={16} />
+                <span>
+                  <strong>Schedule for later</strong>
+                  <small>Pick a date and time for the session</small>
+                </span>
+              </button>
+            </div>
+
+            {scheduleMode === 'later' ? (
+              <div className="form-row">
+                <Field label="Date" htmlFor="meeting-date">
+                  <Input
+                    id="meeting-date"
+                    type="date"
+                    value={newMeeting.date}
+                    onChange={(event) =>
+                      setNewMeeting((prev) => ({ ...prev, date: event.target.value }))
+                    }
+                    required
+                  />
+                </Field>
+                <Field label="Time" htmlFor="meeting-time">
+                  <Input
+                    id="meeting-time"
+                    type="time"
+                    value={newMeeting.time}
+                    onChange={(event) =>
+                      setNewMeeting((prev) => ({ ...prev, time: event.target.value }))
+                    }
+                    required
+                  />
+                </Field>
+              </div>
+            ) : (
+              <p className="meeting-mode__hint">
+                The session will be dated and timed automatically when you start it.
+              </p>
+            )}
+
+            <Field
+              label="Meeting link"
+              htmlFor="meeting-link"
+              optional
+              hint="Leave blank to auto-create a Jitsi room. Paste a custom link (Google Meet, Zoom, etc.) only if you prefer an external provider."
+            >
+              <Input
+                id="meeting-link"
+                type="url"
+                placeholder="Auto-generated Jitsi room"
+                value={newMeeting.link}
+                onChange={(event) =>
+                  setNewMeeting((prev) => ({ ...prev, link: event.target.value }))
+                }
+              />
+            </Field>
+
+            <div className="meeting-form-actions">
+              {editingId && (
+                <Button variant="ghost" onClick={resetForm}>
+                  Cancel
+                </Button>
+              )}
+              <Button
+                type="submit"
+                variant="primary"
+                loading={isLoading}
+                iconLeft={
+                  !isLoading ? (
+                    scheduleMode === 'now' && !editingId ? (
+                      <Zap size={16} />
+                    ) : (
+                      <CalendarPlus size={16} />
+                    )
+                  ) : null
+                }
+              >
+                {isLoading
+                  ? 'Saving...'
+                  : editingId
+                    ? 'Update meeting'
+                    : scheduleMode === 'now'
+                      ? 'Start live now'
+                      : 'Schedule meeting'}
+              </Button>
+            </div>
           </form>
-        </PopCard>
+        </Card>
 
-        {/* ACTIVE MEETINGS STREAM */}
-        <motion.div variants={containerVariants} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {meetings.filter(m => !m.isTempChat).length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}><i>No active zoom meetings currently mapped to database.</i></div>
+        <section className="workspace-col" aria-labelledby="live-meetings-title">
+          <div className="ui-section-head">
+            <h2 className="ui-section-title" id="live-meetings-title">
+              Upcoming sessions
+            </h2>
+            <span className="ui-muted meeting-count">
+              {liveMeetings.length} {liveMeetings.length === 1 ? 'session' : 'sessions'}
+            </span>
+          </div>
+
+          {isFetching ? (
+            <div className="meeting-list" aria-hidden="true">
+              {[0, 1].map((item) => (
+                <Card className="meeting-card" key={item}>
+                  <div className="meeting-card__main">
+                    <span className="ui-skeleton meeting-card__icon" />
+                    <div className="meeting-card__body">
+                      <span className="ui-skeleton" style={{ width: '55%', height: 15 }} />
+                      <span className="ui-skeleton" style={{ width: '40%', height: 12 }} />
+                    </div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : liveMeetings.length === 0 ? (
+            <EmptyState
+              media={
+                <span className="empty-state-icon">
+                  <Video size={22} />
+                </span>
+              }
+              title="No live meetings scheduled"
+              description="Use the form to schedule your next live class session. Students will see it instantly."
+            />
           ) : (
-             <AnimatePresence>
-               {meetings.filter(m => !m.isTempChat).map(m => (
-                 <PopCard key={m._id} style={{ display: 'flex', padding: '1.5rem', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }} exit={{opacity: 0, x: 20}}>
-                   <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                       <div style={{ background: '#e0f2fe', padding: '1rem', borderRadius: '12px', color: '#0284c7', flexShrink: 0 }}><Video size={24}/></div>
-                       <div>
-                           <h4 style={{ fontWeight: 700, fontSize: '1.1rem', marginBottom: '0.4rem' }}>{m.title}</h4>
-                           <span style={{ fontSize: '0.75rem', fontWeight: 700, background: '#f1f5f9', padding: '0.2rem 0.6rem', borderRadius: '6px', color: '#475569', marginRight: '0.6rem' }}>{m.classGroup || 'General'}</span>
-                           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{m.date} at {m.time}</span>
-                           <div style={{ marginTop: '0.4rem', background: '#f8fafc', border: '1px solid var(--border)', padding: '0.3rem 0.6rem', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)' }}>GUEST PASS:</span>
-                              <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0284c7', letterSpacing: '1px' }}>{m.otp}</span>
-                           </div>
-                       </div>
-                   </div>
-                   <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                       <a href={m.link} target="_blank" rel="noopener noreferrer" className="btn primary-btn" style={{ fontSize: '0.9rem', padding: '0.6rem 1.5rem' }}>Join Live</a>
-                       <button onClick={() => setNewMeeting(m)} style={{ color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}><Edit2 size={18}/></button>
-                       <button onClick={() => handleDelete(m._id)} style={{ color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer' }}><AlertTriangle size={18}/></button>
-                   </div>
-                 </PopCard>
-               ))}
-             </AnimatePresence>
+            <Motion.div
+              className="meeting-list"
+              variants={staggerContainer}
+              initial="hidden"
+              animate="show"
+            >
+              {liveMeetings.map((meeting) => (
+                <MeetingCard
+                  key={meeting._id}
+                  meeting={meeting}
+                  role="Teacher"
+                  onJoin={onOpenRoom ? (item) => onOpenRoom('video', item.link) : undefined}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  isDeleting={deletingId === meeting._id}
+                />
+              ))}
+            </Motion.div>
           )}
-        </motion.div>
-
+        </section>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 };
+
 export default MeetingsView;

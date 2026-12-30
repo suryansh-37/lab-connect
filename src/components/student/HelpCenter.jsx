@@ -1,39 +1,237 @@
-import React from 'react';
-import { motion } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { Search, ClipboardList, BarChart2, Video, Mail, MessageSquare, Coffee, ArrowUpRight, ChevronRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import {
+  Bot,
+  ChevronRight,
+  ClipboardList,
+  KeyRound,
+  LifeBuoy,
+  MessageSquare,
+  Search,
+} from 'lucide-react';
+import { staggerContainer, staggerItem } from '../../lib/motion';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import { Input } from '../ui/Field';
+import PageHeader from '../ui/PageHeader';
 
-const HelpCenter = () => (
-  <motion.div variants={containerVariants} initial="hidden" animate="show">
-    <PopCard style={{ background: '#0284c7', color: 'white', padding: 'clamp(2rem, 5vw, 4rem) clamp(1rem, 3vw, 2rem)', textAlign: 'center', border: 'none', marginBottom: '3rem' }}>
-      <h1 style={{ fontSize: 'clamp(1.75rem, 5vw, 3rem)', fontWeight: 800, marginBottom: '1.5rem' }}>How can we help you today?</h1>
-      <div style={{ position: 'relative', maxWidth: '600px', margin: '0 auto' }}><Search size={20} style={{ position: 'absolute', left: '1.5rem', top: '50%', transform: 'translateY(-50%)', color: 'gray' }} /><input type="text" placeholder="Search for solutions..." style={{ width: '100%', padding: '1rem 1.5rem 1rem 3.5rem', borderRadius: '30px', border: 'none', fontSize: '1rem', outline: 'none' }} /></div>
-      <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', marginTop: '1.5rem', flexWrap: 'wrap' }}>{['Canvas Login', 'Course Enrollment', 'VPN Access', 'Tuition Fees'].map(tag => ( <span key={tag} style={{ background: 'rgba(255,255,255,0.2)', padding: '0.5rem 1.25rem', borderRadius: '20px', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>{tag}</span> ))}</div>
-    </PopCard>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}><div><h2 style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-main)' }}>Top Help Topics</h2><p style={{ color: 'var(--text-muted)' }}>The most frequently accessed resources for our scholars.</p></div><span style={{ color: '#0284c7', fontWeight: 700, cursor: 'pointer' }}>View All Categories &rarr;</span></div>
-    <div className="responsive-grid-3" style={{ marginBottom: '3rem' }}>
-      <PopCard style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}><div style={{ background: 'rgba(2, 132, 199, 0.1)', width: '50px', height: '50px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7' }}><ClipboardList size={24}/></div><div><h3 style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>Submitting Assignments</h3><p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>Detailed guide on file formats, deadlines, and confirmation receipts for all courses.</p></div><span style={{ color: '#0284c7', fontWeight: 700, fontSize: '0.9rem', marginTop: 'auto', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>Read Guide <ArrowUpRight size={16}/></span></PopCard>
-      <PopCard style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}><div style={{ background: 'rgba(2, 132, 199, 0.1)', width: '50px', height: '50px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7' }}><BarChart2 size={24}/></div><div><h3 style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>Accessing Grades</h3><p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>Learn where to find feedback from faculty and how to view your historical GPA data.</p></div><span style={{ color: '#0284c7', fontWeight: 700, fontSize: '0.9rem', marginTop: 'auto', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>Check Grades <ArrowUpRight size={16}/></span></PopCard>
-      <PopCard style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}><div style={{ background: 'rgba(2, 132, 199, 0.1)', width: '50px', height: '50px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7' }}><Video size={24}/></div><div><h3 style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>Zoom Troubleshooting</h3><p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>Fixing common audio, video, and connection issues during your live seminar sessions.</p></div><span style={{ color: '#0284c7', fontWeight: 700, fontSize: '0.9rem', marginTop: 'auto', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>Fix Issues <ArrowUpRight size={16}/></span></PopCard>
-    </div>
-    <div className="responsive-grid-split">
-      <div>
-        <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '2rem' }}>Recent Articles</h2>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          <PopCard style={{ display: 'flex', gap: '1.5rem', padding: '1.5rem', alignItems: 'center', flexWrap: 'wrap' }}><div style={{ width: '120px', height: '80px', borderRadius: '12px', background: 'var(--border)', overflow: 'hidden', flexShrink: 0 }}><img src="https://images.unsplash.com/photo-1455309014309-98f996312f2f?q=80&w=400" alt="Writing" style={{width:'100%', height:'100%', objectFit:'cover'}}/></div><div style={{ flex: 1, minWidth: '200px' }}><div style={{ display: 'flex', gap: '1rem', alignItems: 'center', marginBottom: '0.5rem' }}><span style={{ background: 'rgba(2, 132, 199, 0.1)', color: '#0284c7', padding: '0.2rem 0.6rem', borderRadius: '12px', fontSize: '0.7rem', fontWeight: 800 }}>TUTORIAL</span><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Oct 24, 2023</span></div><h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>Mastering the Digital Portfolio</h3><p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>How to curate and submit your final year creative works through the streamline portal.</p></div></PopCard>
-          <PopCard style={{ display: 'flex', gap: '1.5rem', padding: '1.5rem', alignItems: 'center', flexWrap: 'wrap' }}><div style={{ width: '120px', height: '80px', borderRadius: '12px', background: 'var(--border)', overflow: 'hidden', flexShrink: 0 }}><img src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?q=80&w=400" alt="Workspace" style={{width:'100%', height:'100%', objectFit:'cover'}}/></div><div style={{ flex: 1, minWidth: '200px' }}><div style={{ display: 'flex', gap: '1rem', alignItems: 'center', marginBottom: '0.5rem' }}><span style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10b981', padding: '0.2rem 0.6rem', borderRadius: '12px', fontSize: '0.7rem', fontWeight: 800 }}>COMMUNITY</span><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Oct 21, 2023</span></div><h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>Collaborative Workspace Tips</h3><p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>Best practices for using shared digital canvases during peer review sessions.</p></div></PopCard>
-        </div>
-      </div>
-      <PopCard style={{ background: 'var(--bg-main)' }}>
-        <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>Need More Help?</h2><p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginBottom: '2rem' }}>Our specialized teams are ready to support your academic journey.</p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2rem' }}>
-          <div style={{ background: 'var(--bg-card)', padding: '1.25rem', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', border: '1px solid var(--border)' }}><div><h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, color: 'var(--text-main)' }}><Mail size={18} color="#0284c7"/> Email Support</h4><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Response in 24h</span></div><ChevronRight size={20} color="var(--text-muted)"/></div>
-          <div style={{ background: 'var(--bg-card)', padding: '1.25rem', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', border: '1px solid var(--border)' }}><div><h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, color: 'var(--text-main)' }}><MessageSquare size={18} color="#10b981"/> Live Chat</h4><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Active now</span></div><ChevronRight size={20} color="var(--text-muted)"/></div>
-          <div style={{ background: 'var(--bg-card)', padding: '1.25rem', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', border: '1px solid var(--border)' }}><div><h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, color: 'var(--text-main)' }}><Coffee size={18} color="#f59e0b"/> Faculty Lounge</h4><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Office Hours</span></div><ChevronRight size={20} color="var(--text-muted)"/></div>
-        </div>
-        <div style={{ background: 'rgba(2, 132, 199, 0.05)', padding: '1.25rem', borderRadius: '12px', border: '1px solid rgba(2, 132, 199, 0.2)' }}><h5 style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>Emergency?</h5><p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>For immediate account lockouts, call our 24/7 hotline.</p><span style={{ color: '#0284c7', fontWeight: 800 }}>+1 (800) SCHOLAR</span></div>
-      </PopCard>
-    </div>
-  </motion.div>
-);
+const TOPICS = [
+  {
+    icon: <KeyRound size={18} />,
+    title: 'Joining a class',
+    description:
+      'Find the Join course stream panel on your dashboard, enter the 6-character code from your instructor, and select Enroll in class.',
+  },
+  {
+    icon: <ClipboardList size={18} />,
+    title: 'Submitting assignments',
+    description:
+      'Open Assignments, attach your file, and confirm that your submission is listed before the due date.',
+  },
+  {
+    icon: <MessageSquare size={18} />,
+    title: 'Chat and meetings',
+    description:
+      'Use Communications, Temp Lab sessions, and Meetings to keep in touch with your class and instructor.',
+  },
+];
+
+const GUIDES = [
+  {
+    title: 'Joining a course with a join code',
+    category: 'Getting started',
+    tone: 'accent',
+    cover: '/biology_illustration.png',
+    description:
+      'Open your dashboard, enter the 6-character code from your instructor in Join course stream, and select Enroll in class.',
+  },
+  {
+    title: 'Submitting an assignment',
+    category: 'Assignments',
+    tone: 'success',
+    cover: '/poetry_illustration.png',
+    description:
+      'Attach your file from the Assignments view and confirm your submission is listed with the due date before submitting.',
+  },
+  {
+    title: 'Finding and sharing class resources',
+    category: 'Resources',
+    tone: 'warning',
+    cover: '/design_illustration.png',
+    description:
+      'Use the Resource Library to keep readings, slides, and useful links in one place for your class.',
+  },
+];
+
+const HelpCenter = ({ setActiveSection }) => {
+  const [query, setQuery] = useState('');
+  const normalized = query.trim().toLowerCase();
+
+  const matches = (...values) =>
+    values.some((value) => value.toLowerCase().includes(normalized));
+
+  const visibleTopics = TOPICS.filter((topic) => matches(topic.title, topic.description));
+  const visibleGuides = GUIDES.filter((guide) =>
+    matches(guide.title, guide.description, guide.category)
+  );
+  const hasResults = visibleTopics.length > 0 || visibleGuides.length > 0;
+
+  return (
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Support"
+        title="Help Center"
+        subtitle="Quick answers for common LabConnect questions."
+        actions={
+          <div className="help-search">
+            <Input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search help topics..."
+              aria-label="Search help topics and guides"
+              icon={<Search size={15} />}
+            />
+          </div>
+        }
+      />
+
+      {!hasResults ? (
+        <Motion.div variants={staggerItem}>
+          <EmptyState
+            media={
+              <span className="empty-state-icon">
+                <Search size={20} />
+              </span>
+            }
+            title="No matching help topics"
+            description={`We couldn't find anything for "${query.trim()}". Try a different keyword.`}
+            actions={
+              <Button variant="secondary" size="sm" onClick={() => setQuery('')}>
+                Clear search
+              </Button>
+            }
+          />
+        </Motion.div>
+      ) : (
+        <>
+          {visibleTopics.length > 0 && (
+            <Motion.section
+              className="help-section"
+              aria-labelledby="help-topics-title"
+              variants={staggerItem}
+            >
+              <div className="ui-section-head">
+                <h2 className="ui-section-title" id="help-topics-title">
+                  Browse help topics
+                </h2>
+                <Badge tone="neutral">
+                  {visibleTopics.length} {visibleTopics.length === 1 ? 'topic' : 'topics'}
+                </Badge>
+              </div>
+              <div className="support-topics">
+                {visibleTopics.map((topic) => (
+                  <Card key={topic.title} className="support-topic" inset>
+                    <span className="support-topic__icon">{topic.icon}</span>
+                    <h3>{topic.title}</h3>
+                    <p>{topic.description}</p>
+                  </Card>
+                ))}
+              </div>
+            </Motion.section>
+          )}
+
+          {visibleGuides.length > 0 && (
+            <Motion.section
+              className="help-section"
+              aria-labelledby="help-guides-title"
+              variants={staggerItem}
+            >
+              <div className="ui-section-head">
+                <h2 className="ui-section-title" id="help-guides-title">
+                  Guides
+                </h2>
+                <Badge tone="neutral">
+                  {visibleGuides.length} {visibleGuides.length === 1 ? 'guide' : 'guides'}
+                </Badge>
+              </div>
+
+              <div className="overview-grid">
+                <div className="overview-col">
+                  <div className="guide-list">
+                    {visibleGuides.map((guide) => (
+                      <Card key={guide.title} className="guide-card" inset>
+                        <div className="guide-card__cover">
+                          <img src={guide.cover} alt="" loading="lazy" />
+                        </div>
+                        <div className="guide-card__body">
+                          <div className="guide-card__meta">
+                            <Badge tone={guide.tone}>{guide.category}</Badge>
+                          </div>
+                          <h3 className="guide-card__title">{guide.title}</h3>
+                          <p className="guide-card__desc">{guide.description}</p>
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                </div>
+
+                <aside className="overview-col">
+                  <Card className="support-panel">
+                    <div className="panel-heading">
+                      <span className="panel-icon">
+                        <LifeBuoy size={17} />
+                      </span>
+                      <div>
+                        <h3>Still need help?</h3>
+                        <p className="side-panel-desc">
+                          Course-specific questions are best answered by your instructor. These
+                          spaces can help you get unstuck.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="support-links">
+                      <button
+                        type="button"
+                        className="quick-action"
+                        onClick={() => setActiveSection?.('communications')}
+                      >
+                        <span className="quick-action__icon quick-action__icon--accent">
+                          <MessageSquare size={16} />
+                        </span>
+                        <span className="quick-action__body">
+                          <strong>Open communications</strong>
+                          <small>Message your class and instructor</small>
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="quick-action"
+                        onClick={() => setActiveSection?.('ai-assistant')}
+                      >
+                        <span className="quick-action__icon quick-action__icon--success">
+                          <Bot size={16} />
+                        </span>
+                        <span className="quick-action__body">
+                          <strong>Ask the AI Assistant</strong>
+                          <small>Get help understanding course material</small>
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  </Card>
+                </aside>
+              </div>
+            </Motion.section>
+          )}
+        </>
+      )}
+    </Motion.div>
+  );
+};
+
 export default HelpCenter;

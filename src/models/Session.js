@@ -7,7 +7,8 @@ const sessionSchema = new mongoose.Schema({
   time: { type: String, required: true },
   link: { type: String, required: true },
   otp: { type: String, required: true },
-  isTempChat: { type: Boolean, default: false }
+  isTempChat: { type: Boolean, default: false },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
 }, { timestamps: true });
 
 export const Session = mongoose.model('Session', sessionSchema);

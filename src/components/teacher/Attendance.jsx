@@ -1,8 +1,26 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { User, CheckCircle, Save, Calendar as CalendarIcon, BookOpen, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import {
+  AlertCircle,
+  BookOpen,
+  CalendarDays,
+  CheckCircle2,
+  RefreshCw,
+  Save,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
+import { staggerContainer } from '../../lib/motion';
+import Alert from '../ui/Alert';
+import Avatar from '../ui/Avatar';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import { Field, Input, Select } from '../ui/Field';
+import PageHeader from '../ui/PageHeader';
+import Skeleton from '../ui/Skeleton';
 
 const Attendance = () => {
   const [classes, setClasses] = useState([]);
@@ -11,25 +29,25 @@ const Attendance = () => {
   const [targetDate, setTargetDate] = useState(new Date().toISOString().split('T')[0]);
   const [showSuccess, setShowSuccess] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const fetchClasses = async () => {
+    setIsLoading(true);
+    setErrorMsg('');
     try {
-      setIsLoading(true);
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_BASE_URL}/api/classes/me`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+        headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) {
-        const data = await res.json();
-        setClasses(data);
-        if (data.length > 0) {
-          setSelectedClassId(data[0]._id);
-        }
-      }
+      if (!res.ok) throw new Error('Failed to load classes.');
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : [];
+      setClasses(list);
+      setSelectedClassId((prev) => prev || list[0]?._id || '');
     } catch (err) {
       console.error('Error fetching classes:', err);
+      setErrorMsg('Unable to load your classes right now.');
     } finally {
       setIsLoading(false);
     }
@@ -39,7 +57,7 @@ const Attendance = () => {
     fetchClasses();
   }, []);
 
-  const selectedClass = classes.find(c => c._id === selectedClassId);
+  const selectedClass = classes.find((cls) => cls._id === selectedClassId);
   const students = selectedClass?.enrolledStudents || [];
 
   const markStudent = (studentId, status) => {
@@ -57,200 +75,260 @@ const Attendance = () => {
   };
 
   const handleSave = async () => {
+    if (!selectedClassId || Object.keys(attendance).length === 0) return;
+    setIsSaving(true);
+    setErrorMsg('');
+    setShowSuccess(false);
     try {
       const token = localStorage.getItem('token');
-      const formattedRecords = Object.keys(attendance).map(studentId => ({
+      const formattedRecords = Object.keys(attendance).map((studentId) => ({
         studentId,
-        status: attendance[studentId]
+        status: attendance[studentId],
       }));
 
       const res = await fetch(`${API_BASE_URL}/api/classes/${selectedClassId}/attendance`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           date: targetDate,
-          records: formattedRecords
-        })
+          records: formattedRecords,
+        }),
       });
-      if (res.ok) {
-        setShowSuccess(true);
-        setTimeout(() => setShowSuccess(false), 3000);
-      } else {
-        const data = await res.json();
-        alert(data.message || 'Failed to save attendance.');
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || 'Failed to save attendance.');
       }
+
+      setShowSuccess(true);
+      window.setTimeout(() => setShowSuccess(false), 3500);
     } catch (err) {
-      console.error(err);
-      alert('Network error saving attendance.');
+      console.error('Error saving attendance:', err);
+      setErrorMsg(err.message || 'Network error saving attendance.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
+  const presentCount = students.filter((student) => attendance[student._id] === 'present').length;
+  const absentCount = students.filter((student) => attendance[student._id] === 'absent').length;
+  const markedCount = presentCount + absentCount;
+
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show" style={{ maxWidth: '900px', margin: '0 auto' }}>
-      <PopCard>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
-          <h2 style={{ fontSize: '1.5rem', margin: 0, fontWeight: 800 }}>Mark Daily Attendance</h2>
-          
-          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-main)', border: '1px solid var(--border)', padding: '0.4rem 0.8rem', borderRadius: '8px' }}>
-              <CalendarIcon size={16} color="var(--text-muted)" />
-              <input type="date" value={targetDate} onChange={e => setTargetDate(e.target.value)} style={{ border: 'none', background: 'transparent', outline: 'none', color: 'var(--text-main)', fontWeight: 600 }} />
-            </div>
-            
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-main)', border: '1px solid var(--border)', padding: '0.4rem 0.8rem', borderRadius: '8px' }}>
-              <BookOpen size={16} color="var(--text-muted)" />
-              {isLoading ? (
-                <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>Loading...</span>
-              ) : classes.length === 0 ? (
-                <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)', fontWeight: 600 }}>No Active Classes</span>
-              ) : (
-                <select 
-                  value={selectedClassId} 
-                  onChange={e => {
-                    setSelectedClassId(e.target.value);
-                    setAttendance({});
-                  }} 
-                  style={{ border: 'none', background: 'transparent', outline: 'none', color: 'var(--text-main)', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  {classes.map(cls => (
-                    <option key={cls._id} value={cls._id}>{cls.courseName}</option>
-                  ))}
-                </select>
-              )}
-            </div>
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Attendance"
+        subtitle="Mark daily attendance for a class and keep records in sync."
+        actions={
+          selectedClass ? (
+            <Badge tone="neutral">
+              {selectedClass.courseName} · {students.length} {students.length === 1 ? 'student' : 'students'}
+            </Badge>
+          ) : null
+        }
+      />
+
+      {errorMsg && (
+        <Alert
+          tone="danger"
+          icon={<AlertCircle size={16} />}
+          className="screen-alert"
+        >
+          <div className="calendar-alert">
+            <span>{errorMsg}</span>
+            {classes.length === 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<RefreshCw size={14} />}
+                onClick={fetchClasses}
+              >
+                Try again
+              </Button>
+            )}
           </div>
+        </Alert>
+      )}
+
+      <Card className="attendance-panel">
+        <div className="attendance-controls">
+          <div className="attendance-controls__fields">
+            <Field label="Date" htmlFor="attendance-date">
+              <Input
+                id="attendance-date"
+                type="date"
+                icon={<CalendarDays size={15} />}
+                value={targetDate}
+                onChange={(event) => {
+                  setTargetDate(event.target.value);
+                  setShowSuccess(false);
+                }}
+              />
+            </Field>
+            <Field label="Class" htmlFor="attendance-class">
+              {isLoading ? (
+                <Skeleton width="100%" height={40} radius="8px" />
+              ) : classes.length === 0 ? (
+                <Input id="attendance-class" value="No active classes" disabled />
+              ) : (
+                <Select
+                  id="attendance-class"
+                  icon={<BookOpen size={15} />}
+                  value={selectedClassId}
+                  onChange={(event) => {
+                    setSelectedClassId(event.target.value);
+                    setAttendance({});
+                    setShowSuccess(false);
+                  }}
+                >
+                  {classes.map((cls) => (
+                    <option key={cls._id} value={cls._id}>
+                      {cls.courseName}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          </div>
+
+          {students.length > 0 && (
+            <div className="attendance-controls__bulk">
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<CheckCircle2 size={14} />}
+                onClick={() => markAllAs('present')}
+              >
+                Mark all present
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<XCircle size={14} />}
+                onClick={() => markAllAs('absent')}
+              >
+                Mark all absent
+              </Button>
+            </div>
+          )}
         </div>
 
         {isLoading ? (
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '3rem' }}>
-            <div style={{ width: '2rem', height: '2rem', border: '3px solid var(--border)', borderTopColor: '#0284c7', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+          <div className="attendance-list" aria-hidden="true">
+            {[0, 1, 2].map((item) => (
+              <div className="attendance-row" key={item}>
+                <div className="attendance-row__person">
+                  <Skeleton width={36} height={36} radius="50%" />
+                  <div>
+                    <Skeleton width={140} height={14} />
+                    <Skeleton width={190} height={11} />
+                  </div>
+                </div>
+                <Skeleton width={160} height={34} radius="8px" />
+              </div>
+            ))}
           </div>
         ) : classes.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3rem var(--border)', color: 'var(--text-muted)' }}>
-            <p>You have not created any classes yet.</p>
-          </div>
+          <EmptyState
+            media={
+              <span className="empty-state-icon">
+                <BookOpen size={22} />
+              </span>
+            }
+            title="No classes yet"
+            description="Create a class from My Classes before marking attendance."
+          />
         ) : students.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '4rem 2rem', color: 'var(--text-muted)', border: '1px dashed var(--border)', borderRadius: '12px', background: 'var(--bg-main)' }}>
-            <Users size={32} style={{ marginBottom: '1rem', opacity: 0.6 }} />
-            <h4 style={{ fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>No Students Enrolled</h4>
-            <p style={{ fontSize: '0.9rem', margin: 0 }}>Provide the join code <strong style={{ color: '#0284c7', fontFamily: 'monospace' }}>{selectedClass?.joinCode}</strong> to your students to register.</p>
-          </div>
+          <EmptyState
+            media={
+              <span className="empty-state-icon">
+                <Users size={22} />
+              </span>
+            }
+            title="No students enrolled"
+            description={
+              selectedClass?.joinCode
+                ? `Share the join code ${selectedClass.joinCode} with your students so they can register.`
+                : 'Share your class join code with students so they can register.'
+            }
+          />
         ) : (
           <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-              <button onClick={() => markAllAs('present')} style={{ background: 'none', border: 'none', color: '#10b981', fontWeight: 600, cursor: 'pointer', fontSize: '0.85rem' }}>Mark All Present</button>
-              <button onClick={() => markAllAs('absent')} style={{ background: 'none', border: 'none', color: '#ef4444', fontWeight: 600, cursor: 'pointer', fontSize: '0.85rem' }}>Mark All Absent</button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {(students || []).map((student) => {
+            <div className="attendance-list">
+              {students.map((student) => {
                 const studentId = student?._id || student;
                 const studentName = student?.fullName || student?.name || 'Unknown Student';
-                const studentEmail = student?.email ? `(${student.email})` : '';
                 const status = attendance[studentId];
                 return (
-                  <div 
-                    key={studentId} 
-                    style={{ 
-                      padding: '1rem 1.25rem', 
-                      border: '1px solid', 
-                      borderColor: status === 'present' ? '#a7f3d0' : status === 'absent' ? '#fecaca' : 'var(--border)', 
-                      borderRadius: '12px', 
-                      display: 'flex', 
-                      justifyContent: 'space-between', 
-                      alignItems: 'center', 
-                      background: status === 'present' ? '#f0fdf4' : status === 'absent' ? '#fef2f2' : 'var(--bg-main)', 
-                      transition: 'all 0.2s', 
-                      boxShadow: status ? '0 4px 10px rgba(0,0,0,0.02)' : 'none',
-                      flexWrap: 'wrap',
-                      gap: '0.75rem'
-                    }}
+                  <div
+                    key={studentId}
+                    className={`attendance-row${status ? ` is-${status}` : ''}`}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: '180px' }}>
-                      <User size={20} color={status === 'present' ? '#10b981' : status === 'absent' ? '#ef4444' : 'var(--text-muted)'} />
+                    <div className="attendance-row__person">
+                      <Avatar name={studentName} size="md" />
                       <div>
-                        <span style={{ fontWeight: 750, fontSize: '1rem', color: status === 'absent' ? '#991b1b' : 'var(--text-main)' }}>{studentName}</span>
-                        {studentEmail && <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '0.5rem', wordBreak: 'break-all' }}>{studentEmail}</span>}
+                        <strong>{studentName}</strong>
+                        {student?.email && <span>{student.email}</span>}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: '0.75rem' }}>
-                      <button 
-                        onClick={() => markStudent(studentId, 'present')} 
-                        className="icon-btn" 
-                        style={{ 
-                          color: status === 'present' ? 'white' : '#10b981', 
-                          background: status === 'present' ? '#10b981' : 'transparent', 
-                          border: '1px solid #10b981', 
-                          padding: '0.5rem', 
-                          borderRadius: '50%', 
-                          transition: 'all 0.2s',
-                          cursor: 'pointer'
-                        }}
+                    <div className="attendance-row__actions">
+                      <button
+                        type="button"
+                        className={`attendance-toggle attendance-toggle--present${status === 'present' ? ' is-active' : ''}`}
+                        onClick={() => markStudent(studentId, 'present')}
+                        aria-pressed={status === 'present'}
+                        aria-label={`Mark ${studentName} present`}
                       >
-                        <CheckCircle size={20} />
+                        <CheckCircle2 size={15} />
+                        Present
                       </button>
-                      <button 
-                        onClick={() => markStudent(studentId, 'absent')} 
-                        className="icon-btn" 
-                        style={{ 
-                          color: status === 'absent' ? 'white' : '#ef4444', 
-                          background: status === 'absent' ? '#ef4444' : 'transparent', 
-                          border: '1px solid #ef4444', 
-                          padding: '0.5rem', 
-                          borderRadius: '50%', 
-                          width: '40px', 
-                          height: '40px', 
-                          display: 'flex', 
-                          alignItems: 'center', 
-                          justifyContent: 'center', 
-                          fontWeight: 'bold', 
-                          transition: 'all 0.2s',
-                          cursor: 'pointer' 
-                        }}
+                      <button
+                        type="button"
+                        className={`attendance-toggle attendance-toggle--absent${status === 'absent' ? ' is-active' : ''}`}
+                        onClick={() => markStudent(studentId, 'absent')}
+                        aria-pressed={status === 'absent'}
+                        aria-label={`Mark ${studentName} absent`}
                       >
-                        X
+                        <XCircle size={15} />
+                        Absent
                       </button>
                     </div>
                   </div>
                 );
               })}
             </div>
-            
-            <div style={{ marginTop: '2.5rem', position: 'relative' }}>
-              <button 
-                onClick={handleSave} 
-                className="btn primary-btn full-width" 
-                style={{ padding: '1rem', fontSize: '1.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', width: '100%', cursor: 'pointer', background: '#0284c7', border: 'none', color: 'white', fontWeight: 700, borderRadius: '8px' }} 
-                disabled={Object.keys(attendance).length === 0}
-              >
-                <Save size={20} /> {showSuccess ? 'Records Synchronized!' : 'Save Attendance Record'}
-              </button>
-              <AnimatePresence>
+
+            <div className="attendance-footer">
+              <p className="attendance-footer__summary">
+                {markedCount === 0
+                  ? 'No students marked yet. Choose present or absent for each row.'
+                  : `${presentCount} present · ${absentCount} absent · ${students.length - markedCount} unmarked`}
+              </p>
+              <div className="attendance-footer__actions">
                 {showSuccess && (
-                  <motion.div 
-                    initial={{ opacity: 0, y: -10 }} 
-                    animate={{ opacity: 1, y: 0 }} 
-                    exit={{ opacity: 0 }} 
-                    style={{ position: 'absolute', top: '100%', left: '50%', transform: 'translateX(-50%)', marginTop: '1rem', background: '#10b981', color: 'white', padding: '0.5rem 1.5rem', borderRadius: '20px', fontWeight: 600, fontSize: '0.85rem', boxShadow: '0 4px 15px rgba(16,185,129,0.3)' }}
-                  >
-                    ✅ Attendance saved efficiently strictly for {selectedClass?.courseName}.
-                  </motion.div>
+                  <Alert tone="success" icon={<CheckCircle2 size={16} />}>
+                    Attendance saved for {selectedClass?.courseName}.
+                  </Alert>
                 )}
-              </AnimatePresence>
+                <Button
+                  variant="primary"
+                  loading={isSaving}
+                  disabled={markedCount === 0}
+                  iconLeft={!isSaving ? <Save size={16} /> : null}
+                  onClick={handleSave}
+                >
+                  {isSaving ? 'Saving...' : 'Save attendance'}
+                </Button>
+              </div>
             </div>
           </>
         )}
-      </PopCard>
-      <style>{`
-        @keyframes spin {
-          0% { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
-        }
-      `}</style>
-    </motion.div>
+      </Card>
+    </Motion.div>
   );
 };
 

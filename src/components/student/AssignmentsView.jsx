@@ -1,9 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { API_BASE_URL } from '../../config/api';
-import { motion, AnimatePresence } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { Search, Filter, BookOpen } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import { BookOpen, Search } from 'lucide-react';
+import { apiFetch } from '../../config/api';
+import { staggerContainer, staggerItem } from '../../lib/motion';
 import AssignmentCard from '../AssignmentCard';
+import Button from '../ui/Button';
+import EmptyState from '../ui/EmptyState';
+import { Input, Select } from '../ui/Field';
+import PageHeader from '../ui/PageHeader';
+import Skeleton from '../ui/Skeleton';
 
 const AssignmentsView = ({ profileData }) => {
   const [assignments, setAssignments] = useState([]);
@@ -14,13 +19,13 @@ const AssignmentsView = ({ profileData }) => {
   useEffect(() => {
     const fetchAssignments = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/assignments`);
+        const res = await apiFetch('/api/assignments');
         if (res.ok) {
           const data = await res.json();
-          setAssignments(data);
+          setAssignments(Array.isArray(data) ? data : []);
         }
-      } catch (e) {
-        console.error('Failed to fetch assignments');
+      } catch (err) {
+        console.error('Failed to fetch assignments:', err);
       } finally {
         setIsLoading(false);
       }
@@ -28,65 +33,127 @@ const AssignmentsView = ({ profileData }) => {
     fetchAssignments();
   }, []);
 
-  const classNames = ['All', ...new Set(assignments.map(a => a.className))];
+  const classNames = [
+    'All',
+    ...new Set(assignments.map((assignment) => assignment.className).filter(Boolean)),
+  ];
 
-  const filtered = assignments.filter(a => {
-    const matchSearch = a.title.toLowerCase().includes(searchQuery.toLowerCase()) || a.fileName.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchClass = filterClass === 'All' || a.className === filterClass;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filtered = assignments.filter((assignment) => {
+    const searchable = [
+      assignment.title,
+      assignment.description,
+      assignment.fileName,
+      assignment.className,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    const matchSearch = !normalizedQuery || searchable.includes(normalizedQuery);
+    const matchClass = filterClass === 'All' || assignment.className === filterClass;
     return matchSearch && matchClass;
   });
 
+  const hasActiveFilters = normalizedQuery.length > 0 || filterClass !== 'All';
+  const clearFilters = () => {
+    setSearchQuery('');
+    setFilterClass('All');
+  };
+
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
-      <div style={{ marginBottom: '2.5rem' }}>
-        <h1 style={{ fontSize: '2.2rem', fontWeight: 800, marginBottom: '0.5rem' }}>Assignments & Materials</h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1rem' }}>Documents and assignments uploaded by your instructors.</p>
-      </div>
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Coursework"
+        title="Assignments & Materials"
+        subtitle="Documents and assignments uploaded by your instructors."
+      />
 
-      {/* Search & Filter Bar */}
-      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: '250px', display: 'flex', alignItems: 'center', gap: '0.75rem', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '12px', padding: '0.75rem 1.25rem' }}>
-          <Search size={18} color="var(--text-muted)" />
-          <input
-            type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search assignments..."
-            style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: '0.9rem', color: 'var(--text-main)' }}
-          />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '12px', padding: '0.5rem 0.75rem' }}>
-          <Filter size={16} color="var(--text-muted)" />
-          <select value={filterClass} onChange={e => setFilterClass(e.target.value)} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-main)', cursor: 'pointer' }}>
-            {classNames.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-        </div>
-      </div>
+      {!isLoading && assignments.length > 0 && (
+        <Motion.div className="filter-bar" variants={staggerItem}>
+          <div className="filter-bar__search">
+            <Input
+              type="search"
+              icon={<Search size={15} />}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search assignments and files..."
+              aria-label="Search assignments and files"
+            />
+          </div>
+          <div className="filter-bar__select">
+            <Select
+              value={filterClass}
+              onChange={(event) => setFilterClass(event.target.value)}
+              aria-label="Filter by class"
+            >
+              {classNames.map((className) => (
+                <option key={className} value={className}>
+                  {className}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </Motion.div>
+      )}
 
-      {/* Results */}
       {isLoading ? (
-        <div style={{ textAlign: 'center', padding: '4rem', color: 'var(--text-muted)' }}>
-          <motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1, ease: 'linear' }} style={{ width: '32px', height: '32px', border: '3px solid var(--border)', borderTop: '3px solid var(--accent)', borderRadius: '50%', margin: '0 auto 1rem' }} />
-          Loading assignments...
+        <div className="assignment-list" aria-hidden="true">
+          {[0, 1, 2].map((item) => (
+            <div className="ui-card assignment-card" key={item}>
+              <div className="assignment-card__identity">
+                <Skeleton width={36} height={36} radius="8px" />
+                <div className="assignment-card__heading">
+                  <Skeleton width="55%" height={15} />
+                  <div className="assignment-card__meta">
+                    <Skeleton width="30%" height={11} />
+                  </div>
+                </div>
+              </div>
+              <Skeleton width="90%" height={12} />
+              <Skeleton width="40%" height={12} />
+            </div>
+          ))}
         </div>
       ) : filtered.length === 0 ? (
-        <PopCard style={{ textAlign: 'center', padding: '4rem' }}>
-          <BookOpen size={48} color="var(--text-muted)" style={{ marginBottom: '1.5rem', opacity: 0.5 }} />
-          <h3 style={{ fontWeight: 700, fontSize: '1.2rem', marginBottom: '0.5rem', color: 'var(--text-main)' }}>
-            {assignments.length === 0 ? 'No Assignments Yet' : 'No Results Found'}
-          </h3>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-            {assignments.length === 0 ? 'Your instructors haven\'t uploaded any assignments yet. Check back later!' : 'Try adjusting your search or filter.'}
-          </p>
-        </PopCard>
+        <EmptyState
+          media={
+            <span className="empty-state-icon">
+              <BookOpen size={22} />
+            </span>
+          }
+          title={assignments.length === 0 ? 'No assignments yet' : 'No assignments match your filters'}
+          description={
+            assignments.length === 0
+              ? "Your instructors haven't posted any assignments yet. Check back later."
+              : 'Try adjusting your search or choosing a different class.'
+          }
+          actions={
+            hasActiveFilters ? (
+              <Button variant="secondary" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            ) : null
+          }
+        />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <AnimatePresence>
-            {filtered.map((assignment, idx) => (
-              <AssignmentCard key={assignment._id} assignment={assignment} role="Student" profileData={profileData} />
-            ))}
-          </AnimatePresence>
-        </div>
+        <Motion.div
+          className="assignment-list"
+          variants={staggerContainer}
+          initial="hidden"
+          animate="show"
+        >
+          {filtered.map((assignment) => (
+            <AssignmentCard
+              key={assignment._id || assignment.id}
+              assignment={assignment}
+              role="Student"
+              profileData={profileData}
+            />
+          ))}
+        </Motion.div>
       )}
-    </motion.div>
+    </Motion.div>
   );
 };
+
 export default AssignmentsView;

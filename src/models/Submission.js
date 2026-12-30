@@ -7,7 +7,10 @@ const submissionSchema = new mongoose.Schema({
   fileName: { type: String, required: true },
   fileData: { type: String }, // Base64 or URL
   score: { type: Number },
+  feedback: { type: String },
   graded: { type: Boolean, default: false },
+  gradedAt: { type: Date },
+  gradedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   submittedAt: { type: Date, default: Date.now }
 }, { timestamps: true });
 

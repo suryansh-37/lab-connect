@@ -1,34 +1,235 @@
-import React from 'react';
-import { motion } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { Zap, MessageSquare, MoreVertical } from 'lucide-react';
-import { students, getScoreColor } from '../../data/mockData';
+import React, { useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import {
+  Activity,
+  ChevronDown,
+  MessageSquare,
+  TrendingUp,
+  Users,
+  Zap,
+} from 'lucide-react';
+import { students } from '../../data/mockData';
+import { staggerContainer, staggerItem } from '../../lib/motion';
+import Avatar from '../ui/Avatar';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import PageHeader from '../ui/PageHeader';
+import StatCard from '../ui/StatCard';
 
-export const Engagement = () => (
-  <motion.div variants={containerVariants} initial="hidden" animate="show" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-    <h1 style={{ fontSize: 'clamp(1.75rem, 4vw, 2.2rem)', fontWeight: 800 }}>Student Engagement Audit</h1>
-    <div className="responsive-grid-cards">
-      {students.map(student => (
-        <PopCard key={student.id} style={{ display: 'flex', flexDirection: 'column', padding: '1.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}><div style={{ width: '50px', height: '50px', borderRadius: '50%', background: student.statusBg, color: student.statusColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '1.2rem', flexShrink: 0 }}>{student.avatar}</div><div style={{flex: 1}}><h4 style={{ fontWeight: 700, fontSize: '1.1rem' }}>{student.name}</h4><span style={{ fontSize: '0.8rem', color: student.lastActive.includes('Now') ? '#10b981' : 'var(--text-muted)', fontWeight: 600 }}>{student.lastActive}</span></div></div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', background: 'var(--bg-main)', padding: '1.5rem 1rem', borderRadius: '12px', marginBottom: '1.5rem' }}><div style={{textAlign: 'center'}}><Zap size={18} color="#f59e0b" style={{marginBottom:'0.5rem'}}/><h5 style={{fontSize: '1.5rem', fontWeight: 800}}>{student.engagement}%</h5><span style={{fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase'}}>Activity Score</span></div><div style={{textAlign: 'center'}}><MessageSquare size={18} color="#0284c7" style={{marginBottom:'0.5rem'}}/><h5 style={{fontSize: '1.5rem', fontWeight: 800}}>{student.chat}</h5><span style={{fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase'}}>Chat Interactions</span></div></div>
-          <button style={{ background: '#0284c7', color: 'white', border: 'none', padding: '1rem', borderRadius: '10px', fontWeight: 600, fontSize: '0.95rem', width: '100%', cursor: 'pointer' }}>View Full Timeline</button>
-        </PopCard>
-      ))}
-    </div>
-  </motion.div>
-);
+const statusTone = (status) => {
+  if (status === 'Excellent') return 'success';
+  if (status === 'On Track') return 'warning';
+  return 'danger';
+};
+
+const average = (values) =>
+  values.length === 0 ? 0 : Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+
+export const Engagement = () => {
+  const [openId, setOpenId] = useState(null);
+  const activeNow = students.filter((student) => student.lastActive.includes('Now')).length;
+  const totalChats = students.reduce((sum, student) => sum + (student.chat || 0), 0);
+  const avgEngagement = average(students.map((student) => student.engagement || 0));
+
+  return (
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Student Insights"
+        title="Engagement audit"
+        subtitle="Monitor participation, activity scores, and communication across your students."
+      />
+
+      <div className="screen-stats">
+        <StatCard
+          label="Students tracked"
+          value={students.length}
+          icon={<Users size={16} />}
+          hint="Across active classes"
+        />
+        <StatCard
+          label="Average engagement"
+          value={`${avgEngagement}%`}
+          icon={<TrendingUp size={16} />}
+          hint="Activity score average"
+        />
+        <StatCard
+          label="Active now"
+          value={activeNow}
+          icon={<Activity size={16} />}
+          hint="Recently seen in the last few minutes"
+        />
+        <StatCard
+          label="Chat interactions"
+          value={totalChats}
+          icon={<MessageSquare size={16} />}
+          hint="Across all students"
+        />
+      </div>
+
+      {students.length === 0 ? (
+        <Card>
+          <EmptyState
+            title="No student data yet"
+            description="Student engagement will appear here once classes are active."
+          />
+        </Card>
+      ) : (
+        <div className="engagement-grid">
+          {students.map((student) => {
+            const isOpen = openId === student.id;
+            const isOnline = student.lastActive.includes('Now');
+            const detailsId = `engagement-details-${student.id}`;
+            return (
+              <Card key={student.id} className="engagement-card" variants={staggerItem}>
+                <div className="engagement-card__head">
+                  <Avatar name={student.name} size="md" tone="solid" />
+                  <div className="engagement-card__meta">
+                    <h3>{student.name}</h3>
+                    <span
+                      className={`engagement-card__active${isOnline ? ' is-online' : ''}`}
+                    >
+                      <i className="engagement-status-dot" aria-hidden="true" />
+                      {student.lastActive}
+                    </span>
+                  </div>
+                  <Badge tone={statusTone(student.status)}>{student.status}</Badge>
+                </div>
+
+                <div className="engagement-metrics">
+                  <div className="engagement-metric">
+                    <span className="engagement-metric__icon engagement-metric__icon--warning">
+                      <Zap size={16} />
+                    </span>
+                    <span className="engagement-metric__value">{student.engagement}%</span>
+                    <span className="engagement-metric__label">Activity score</span>
+                  </div>
+                  <div className="engagement-metric">
+                    <span className="engagement-metric__icon engagement-metric__icon--accent">
+                      <MessageSquare size={16} />
+                    </span>
+                    <span className="engagement-metric__value">{student.chat}</span>
+                    <span className="engagement-metric__label">Chat interactions</span>
+                  </div>
+                </div>
+
+                {isOpen && (
+                  <div className="engagement-card__details" id={detailsId}>
+                    <div className="engagement-detail">
+                      <span>Average grade</span>
+                      <strong>{student.grade}</strong>
+                    </div>
+                    <div className="engagement-detail">
+                      <span>Attendance</span>
+                      <strong>{student.att}</strong>
+                    </div>
+                    <div className="engagement-detail">
+                      <span>Assignment completion</span>
+                      <strong>{student.comp}%</strong>
+                    </div>
+                    <div className="engagement-detail">
+                      <span>Support tickets</span>
+                      <strong>{student.issues}</strong>
+                    </div>
+                    <div className="engagement-detail">
+                      <span>Student ID</span>
+                      <strong>{student.id}</strong>
+                    </div>
+                    <div className="engagement-detail">
+                      <span>Last active</span>
+                      <strong>{student.lastActive}</strong>
+                    </div>
+                  </div>
+                )}
+
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  iconRight={<ChevronDown size={15} />}
+                  className={`engagement-card__toggle${isOpen ? ' is-open' : ''}`}
+                  aria-expanded={isOpen}
+                  aria-controls={detailsId}
+                  onClick={() => setOpenId(isOpen ? null : student.id)}
+                >
+                  {isOpen ? 'Hide student snapshot' : 'View student snapshot'}
+                </Button>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </Motion.div>
+  );
+};
 
 export const Performance = () => (
-  <motion.div variants={containerVariants} initial="hidden" animate="show">
-    <h1 style={{ fontSize: 'clamp(1.75rem, 4vw, 2.2rem)', fontWeight: 800, marginBottom: '1.5rem' }}>Student Achievement Matrix</h1>
-    <PopCard style={{ padding: '0', overflow: 'hidden' }}>
-      <div className="table-responsive">
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-          <thead><tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.5px' }}><th style={{ padding: '1.5rem', fontWeight: 700 }}>Student</th><th style={{ padding: '1.5rem 1rem', fontWeight: 700 }}>Average Grade</th><th style={{ padding: '1.5rem 1rem', fontWeight: 700 }}>Assignment Comp.</th><th style={{ padding: '1.5rem 1rem', fontWeight: 700 }}>Subject Mastery</th><th style={{ padding: '1.5rem 1rem', fontWeight: 700 }}>Support Tickets</th><th style={{ padding: '1.5rem', fontWeight: 700 }}>Status</th></tr></thead>
-          <tbody>{students.map((student, i) => ( <tr key={student.id} style={{ borderBottom: i !== students.length - 1 ? '1px solid var(--border)' : 'none' }}><td style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', gap: '1rem' }}><div style={{ width: '35px', height: '35px', borderRadius: '50%', background: student.statusBg, color: student.statusColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', flexShrink: 0 }}>{student.avatar}</div><p style={{ fontWeight: 700, fontSize: '0.9rem' }}>{student.name}</p></td><td style={{ padding: '1.5rem', fontSize: '1rem', fontWeight: 800, color: '#0284c7' }}>{student.grade}</td><td style={{ padding: '1.5rem' }}><div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem'}}><div style={{flex: 1, height: '6px', background: 'var(--bg-main)', borderRadius: '3px'}}><div style={{height: '100%', width: `${student.comp}%`, background: '#10b981', borderRadius: '3px'}}></div></div> <span style={{fontSize: '0.8rem', fontWeight: 600}}>{student.comp}%</span></div></td><td style={{ padding: '1.5rem', fontSize: '0.9rem', fontWeight: 700, color: getScoreColor(student.comp) }}>{student.comp}%</td><td style={{ padding: '1.5rem', fontSize: '1rem', fontWeight: 800, color: student.issues > 1 ? '#ef4444' : 'var(--text-muted)' }}>{student.issues}</td><td style={{ padding: '1.5rem' }}><span style={{ background: student.statusBg, color: student.statusColor, padding: '0.4rem 1rem', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase' }}>{student.status}</span></td></tr> ))}</tbody>
-        </table>
-      </div>
-    </PopCard>
-  </motion.div>
+  <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+    <PageHeader
+      eyebrow="Student Insights"
+      title="Student achievement matrix"
+      subtitle="Compare grades, assignment completion, subject mastery, and support needs."
+    />
+
+    <Card className="insights-table-card">
+      {students.length === 0 ? (
+        <EmptyState
+          title="No performance data yet"
+          description="Grades and completion metrics will appear once assignments are graded."
+        />
+      ) : (
+        <div className="table-responsive">
+          <table className="insights-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Average grade</th>
+                <th>Assignment completion</th>
+                <th>Subject mastery</th>
+                <th>Support tickets</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {students.map((student) => (
+                <tr key={student.id}>
+                  <td>
+                    <div className="insights-table__person">
+                      <Avatar name={student.name} size="sm" tone="solid" />
+                      <div>
+                        <strong>{student.name}</strong>
+                        <span>ID {student.id}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <span className="insights-table__grade">{student.grade}</span>
+                  </td>
+                  <td>
+                    <div className="insights-table__progress">
+                      <div className="insights-table__track">
+                        <span style={{ width: `${student.comp}%` }} />
+                      </div>
+                      <span className="insights-table__percent">{student.comp}%</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span className="insights-table__mastery">{student.comp}%</span>
+                  </td>
+                  <td>
+                    <span className={`insights-table__issues${student.issues > 1 ? ' is-high' : ''}`}>
+                      {student.issues}
+                    </span>
+                  </td>
+                  <td>
+                    <Badge tone={statusTone(student.status)}>{student.status}</Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  </Motion.div>
 );

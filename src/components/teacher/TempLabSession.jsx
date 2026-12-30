@@ -1,151 +1,454 @@
-import React, { useState, useEffect, useContext } from 'react';
-import { API_BASE_URL } from '../../config/api';
-import { motion, AnimatePresence } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { Zap, MessageCircle, AlertTriangle, Users } from 'lucide-react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion as Motion } from 'framer-motion';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  MessageCircle,
+  RefreshCw,
+  Trash2,
+  Users,
+  Zap,
+} from 'lucide-react';
+import { apiFetch } from '../../config/api';
+import { JITSI_DOMAIN } from '../../config/jitsi';
 import { AppContext } from '../../context/AppContext';
+import { staggerContainer, staggerItem } from '../../lib/motion';
+import { isTemporarySession, normalizeSessionTitle } from '../../lib/sessions';
+import Alert from '../ui/Alert';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import { Field, Input } from '../ui/Field';
+import IconButton from '../ui/IconButton';
+import PageHeader from '../ui/PageHeader';
+import Skeleton from '../ui/Skeleton';
 
-const TempLabSession = ({ onOpenInternalChat }) => {
+const cleanTitle = normalizeSessionTitle;
+
+const TempLabSession = ({ onOpenInternalChat, onOpenRoom }) => {
+  const { currentUser } = useContext(AppContext);
   const [sessions, setSessions] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [newTitle, setNewTitle] = useState('');
+  const [creatingKind, setCreatingKind] = useState(null);
+  const [createError, setCreateError] = useState('');
   const [newlyGeneratedOtp, setNewlyGeneratedOtp] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+  const [actionError, setActionError] = useState('');
+  const [copiedTarget, setCopiedTarget] = useState(null);
+  const copyTimeoutRef = useRef(null);
 
   const fetchTempSessions = async () => {
-      try {
-          const res = await fetch(`${API_BASE_URL}/api/sessions`);
-          const data = await res.json();
-          if (res.ok) {
-              setSessions(Array.isArray(data) ? data : []);
-          }
-      } catch (err) {
-          console.error("Failed to synchronize active sessions.");
-      }
-  };
-
-  useEffect(() => { fetchTempSessions(); }, []);
-
-  const { currentUser } = useContext(AppContext);
-
-  const handleCreateTempSession = async (isChat) => {
-    if (!newTitle.trim()) return;
-    setIsLoading(true);
-    
     try {
-        const payload = { 
-            title: newTitle, 
-            isTempChat: isChat, 
-            classGroup: 'General', 
-            date: new Date().toLocaleDateString(), 
-            time: new Date().toLocaleTimeString(), 
-            link: isChat ? 'live-chat-internal' : `https://meet.google.com/sys-${Math.random().toString(36).substring(2,6)}`,
-            createdBy: currentUser?.fullName || 'Instructor'
-        };
-        const res = await fetch(`${API_BASE_URL}/api/sessions`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        const data = await res.json();
-        
-        if (res.ok) {
-            setNewTitle('');
-            setNewlyGeneratedOtp({ otp: data.otp, title: data.title, isChat, link: payload.link });
-            fetchTempSessions();
-        }
-    } catch(e) {
-        console.error("Generation failed.");
+      setIsFetching(true);
+      setFetchError('');
+      const res = await apiFetch('/api/sessions');
+      if (!res.ok) throw new Error('Failed to load active sessions.');
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : [];
+      setSessions(list.filter(isTemporarySession));
+    } catch (err) {
+      console.error('Failed to synchronize active sessions.', err);
+      setFetchError('Unable to load temporary lab sessions right now.');
     } finally {
-        setIsLoading(false);
+      setIsFetching(false);
     }
   };
 
-  const handleDelete = async (id) => {
-      try {
-          await fetch(`${API_BASE_URL}/api/sessions/${id}`, { method: 'DELETE' });
-          fetchTempSessions();
-      } catch(e) {}
+  useEffect(() => {
+    fetchTempSessions();
+    return () => clearTimeout(copyTimeoutRef.current);
+  }, []);
+
+  const handleCreateTempSession = async (isChat) => {
+    const title = newTitle.trim();
+    if (!title || creatingKind) return;
+    setCreatingKind(isChat ? 'chat' : 'link');
+    setCreateError('');
+    setActionError('');
+
+    const payload = {
+      title,
+      isTempChat: isChat,
+      classGroup: 'General',
+      date: new Date().toLocaleDateString(),
+      time: new Date().toLocaleTimeString(),
+      link: isChat
+        ? 'live-chat-internal'
+        : `https://${JITSI_DOMAIN}/labconnect-temp-${Math.random().toString(36).substring(2, 10)}`,
+      createdBy: currentUser?.fullName || 'Instructor',
+    };
+
+    try {
+      const res = await apiFetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || data.error || 'Could not generate the session.');
+      setNewTitle('');
+      setNewlyGeneratedOtp({
+        otp: data.otp,
+        title: data.title,
+        displayTitle: title,
+        isChat,
+        link: payload.link,
+      });
+      await fetchTempSessions();
+    } catch (err) {
+      console.error('Generation failed.', err);
+      setCreateError(err.message || 'Session generation failed. Please try again.');
+    } finally {
+      setCreatingKind(null);
+    }
   };
 
+  const handleDelete = async (session) => {
+    const confirmed = window.confirm(
+      `Delete "${cleanTitle(session.title)}"? Students will no longer be able to join with this OTP.`,
+    );
+    if (!confirmed) return;
+    setDeletingId(session._id);
+    setActionError('');
+    try {
+      const res = await apiFetch(`/api/sessions/${session._id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Session could not be deleted.');
+      setSessions((prev) => prev.filter((item) => item._id !== session._id));
+      if (newlyGeneratedOtp?.title === session.title) setNewlyGeneratedOtp(null);
+    } catch (err) {
+      console.error('Failed to delete session.', err);
+      setActionError(err.message || 'Session could not be deleted. Please try again.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleCopy = async (key, value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedTarget(key);
+      clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = setTimeout(() => setCopiedTarget(null), 1800);
+    } catch (err) {
+      console.error('Unable to copy value', err);
+    }
+  };
+
+  const isCreating = creatingKind !== null;
+
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem' }}>
-          <div>
-              <h1 style={{ fontSize: '2.2rem', fontWeight: 800 }}>Temporary Lab Sessions</h1>
-              <p style={{ color: 'var(--text-muted)' }}>Explicitly provision generic text-chat rooms directly secured via custom 6-digit Native OTP passes allowing unauthenticated students to quickly Quick-Join bypassing security!</p>
-          </div>
-      </div>
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Temporary lab sessions"
+        subtitle="Separate from Class Meetings: create short-lived chat rooms or ad-hoc meeting links secured with a 6-digit OTP passcode. Students join from Quick Join."
+        actions={
+          <Badge tone="neutral">
+            {sessions.length} active {sessions.length === 1 ? 'session' : 'sessions'}
+          </Badge>
+        }
+      />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '2rem' }}>
-        
-        {/* CREATE PORTAL */}
-        <PopCard style={{ height: 'fit-content' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-             <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}><Zap color="var(--accent)"/> Generate Session</h2>
-             {newlyGeneratedOtp && <button onClick={() => setNewlyGeneratedOtp(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Clear</button>}
+      <div className="temp-lab-layout">
+        <Card className="temp-lab-create">
+          <div className="temp-lab-create__head">
+            <div className="temp-lab-create__title">
+              <span className="temp-lab-create__icon">
+                <Zap size={18} />
+              </span>
+              <div>
+                <h2>Generate session</h2>
+                <p>Choose a chat room or a meeting link.</p>
+              </div>
+            </div>
+            {newlyGeneratedOtp && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setNewlyGeneratedOtp(null)}
+              >
+                Dismiss
+              </Button>
+            )}
           </div>
 
-          {newlyGeneratedOtp && (
-             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} style={{ background: '#ecfdf5', border: '1px solid #10b981', padding: '1.5rem', borderRadius: '8px', marginBottom: '1.5rem', textAlign: 'center' }}>
-                 <p style={{ color: '#047857', fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Session Locked Successfully</p>
-                 <div style={{ fontSize: '2.5rem', fontWeight: 800, color: '#10b981', letterSpacing: '8px' }}>{newlyGeneratedOtp.otp}</div>
-                 <p style={{ color: '#047857', fontSize: '0.8rem', marginTop: '0.5rem', marginBottom: '1rem', opacity: 0.8 }}>Provide this securely to your students.</p>
-                 {newlyGeneratedOtp.isChat ? (
-                    <button onClick={() => onOpenInternalChat(newlyGeneratedOtp.title)} className="btn primary-btn" style={{ background: '#0284c7', padding: '0.6rem 1.5rem', fontSize: '0.9rem', width: '100%' }}>Join Chat Room Now &rarr;</button>
-                 ) : (
-                    <a href={newlyGeneratedOtp.link} target="_blank" rel="noopener noreferrer" className="btn primary-btn" style={{ background: 'var(--accent)', padding: '0.6rem 1.5rem', fontSize: '0.9rem', width: '100%', textDecoration: 'none', display: 'inline-block' }}>Open External Meet &rarr;</a>
-                 )}
-             </motion.div>
+          <AnimatePresence initial={false}>
+            {newlyGeneratedOtp && (
+              <Motion.div
+                className="otp-panel"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+              >
+                <span className="otp-panel__icon">
+                  <CheckCircle2 size={20} />
+                </span>
+                <span className="otp-panel__eyebrow">Session ready · {newlyGeneratedOtp.displayTitle}</span>
+                <span className="otp-panel__code">{newlyGeneratedOtp.otp}</span>
+                <p className="otp-panel__hint">Share this 6-digit OTP with your students for Quick Join.</p>
+                <div className="otp-panel__actions">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    iconLeft={copiedTarget === 'new-otp' ? <Check size={14} /> : <Copy size={14} />}
+                    onClick={() => handleCopy('new-otp', newlyGeneratedOtp.otp)}
+                  >
+                    {copiedTarget === 'new-otp' ? 'Copied' : 'Copy OTP'}
+                  </Button>
+                  {newlyGeneratedOtp.isChat ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      iconLeft={<Users size={14} />}
+                      onClick={() => onOpenInternalChat(newlyGeneratedOtp.title)}
+                    >
+                      Enter host chat
+                    </Button>
+                  ) : onOpenRoom ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      iconLeft={<ExternalLink size={14} />}
+                      onClick={() => onOpenRoom('video', newlyGeneratedOtp.link)}
+                    >
+                      Join video room
+                    </Button>
+                  ) : (
+                    <a
+                      className="ui-btn ui-btn--primary ui-btn--sm"
+                      href={newlyGeneratedOtp.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <ExternalLink size={14} />
+                      Open meeting link
+                    </a>
+                  )}
+                </div>
+              </Motion.div>
+            )}
+          </AnimatePresence>
+
+          {createError && (
+            <Alert tone="danger" icon={<AlertCircle size={16} />}>
+              {createError}
+            </Alert>
           )}
 
-          <form onSubmit={(e) => e.preventDefault()} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
-             <input type="text" placeholder="Session Title (e.g. Physics Q&A)" value={newTitle} onChange={e => setNewTitle(e.target.value)} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)' }} required />
-             <div style={{ display: 'flex', gap: '1rem' }}>
-               <button type="button" onClick={() => handleCreateTempSession(true)} className="btn primary-btn full-width" disabled={isLoading || !newTitle.trim()} style={{ background: '#10b981', margin: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '1rem 0.5rem', gap: '0.5rem', flex: 1 }}>
-                 <MessageCircle size={22} /> <span style={{ fontSize: '0.85rem' }}>Temp Chat Room</span>
-               </button>
-               <button type="button" onClick={() => handleCreateTempSession(false)} className="btn full-width" disabled={isLoading || !newTitle.trim()} style={{ background: 'var(--bg-main)', border: '1px solid var(--border)', color: 'var(--text-main)', margin: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '1rem 0.5rem', gap: '0.5rem', flex: 1 }}>
-                 <Zap size={22} color="var(--accent)"/> <span style={{ fontSize: '0.85rem' }}>External Meet Link</span>
-               </button>
-             </div>
-             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: '1.5', textAlign: 'center' }}>Creates a tracked 6-digit OTP passcode for students.</span>
+          <form
+            className="form-stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleCreateTempSession(true);
+            }}
+          >
+            <Field label="Session title" htmlFor="temp-session-title" hint="e.g. Physics Q&A or Lab Check-in">
+              <Input
+                id="temp-session-title"
+                type="text"
+                placeholder="Session title (e.g. Physics Q&A)"
+                value={newTitle}
+                onChange={(event) => setNewTitle(event.target.value)}
+                maxLength={80}
+              />
+            </Field>
+
+            <div className="temp-lab-create__actions">
+              <Button
+                type="submit"
+                variant="primary"
+                fullWidth
+                iconLeft={<MessageCircle size={17} />}
+                loading={creatingKind === 'chat'}
+                disabled={isCreating || !newTitle.trim()}
+              >
+                Temp chat room
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                fullWidth
+                iconLeft={<Zap size={17} />}
+                loading={creatingKind === 'link'}
+                disabled={isCreating || !newTitle.trim()}
+                onClick={() => handleCreateTempSession(false)}
+              >
+                Jitsi meeting room
+              </Button>
+            </div>
+            <p className="temp-lab-create__note">
+              A tracked 6-digit OTP passcode is generated automatically for every session.
+            </p>
           </form>
-        </PopCard>
+        </Card>
 
-        {/* ACTIVE TEMP CHATS STREAM */}
-        <motion.div variants={containerVariants} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {sessions.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}><i>No temporary lab sessions are currently active globally.</i></div>
-          ) : (
-             <AnimatePresence>
-               {sessions.map(m => (
-                 <PopCard key={m._id} style={{ display: 'flex', padding: '1.5rem', justifyContent: 'space-between', alignItems: 'center' }} exit={{opacity: 0, x: -20}}>
-                   <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-                       <div style={{ background: '#fee2e2', padding: '1rem', borderRadius: '12px', color: '#ef4444', flexShrink: 0 }}><MessageCircle size={24}/></div>
-                       <div>
-                           <h4 style={{ fontWeight: 700, fontSize: '1.1rem', marginBottom: '0.6rem' }}>{m.title}</h4>
-                           <div style={{ background: '#f8fafc', border: '1px solid var(--border)', padding: '0.4rem 0.8rem', borderRadius: '8px', display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)' }}>QUICK JOIN OTP:</span>
-                              <span style={{ fontSize: '1.3rem', fontWeight: 800, color: '#ef4444', letterSpacing: '2px' }}>{m.otp}</span>
-                           </div>
-                       </div>
-                   </div>
-                   <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                       {m.isTempChat ? (
-                           <button onClick={() => onOpenInternalChat(m.title)} className="btn primary-btn" style={{ fontSize: '0.9rem', padding: '0.6rem 1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Users size={16}/> Enter Host Chat</button>
-                       ) : (
-                           <a href={m.link} target="_blank" rel="noopener noreferrer" className="btn" style={{ background: 'var(--accent)', color: 'white', textDecoration: 'none', fontSize: '0.9rem', padding: '0.6rem 1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Zap size={16}/> Open Fast Meet</a>
-                       )}
-                       <button onClick={() => handleDelete(m._id)} style={{ color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer' }}><AlertTriangle size={18}/></button>
-                   </div>
-                 </PopCard>
-               ))}
-             </AnimatePresence>
+        <section className="temp-lab-list" aria-label="Active temporary sessions">
+          <div className="temp-lab-list__head">
+            <h2>Active sessions</h2>
+            {fetchError && (
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<RefreshCw size={14} />}
+                onClick={fetchTempSessions}
+              >
+                Try again
+              </Button>
+            )}
+          </div>
+
+          {actionError && (
+            <Alert tone="danger" icon={<AlertCircle size={16} />}>
+              {actionError}
+            </Alert>
           )}
-        </motion.div>
 
+          {isFetching ? (
+            <div className="temp-lab-list__stack" aria-hidden="true">
+              {[0, 1, 2].map((item) => (
+                <Card key={item} className="temp-session-card">
+                  <Skeleton width={44} height={44} radius="10px" />
+                  <div className="temp-session-card__loading">
+                    <Skeleton width="45%" height={15} />
+                    <Skeleton width="28%" height={22} radius="8px" />
+                  </div>
+                  <Skeleton width={140} height={36} radius="999px" />
+                </Card>
+              ))}
+            </div>
+          ) : fetchError ? (
+            <Card>
+              <EmptyState
+                media={
+                  <span className="empty-state-icon">
+                    <AlertCircle size={22} />
+                  </span>
+                }
+                title="Could not load sessions"
+                description={fetchError}
+              />
+            </Card>
+          ) : sessions.length === 0 ? (
+            <Card>
+              <EmptyState
+                media={
+                  <span className="empty-state-icon">
+                    <MessageCircle size={22} />
+                  </span>
+                }
+                title="No temporary sessions are active"
+                description="Generate a chat room or meeting link and share the OTP so students can join instantly."
+              />
+            </Card>
+          ) : (
+            <AnimatePresence initial={false}>
+              <div className="temp-lab-list__stack">
+                {sessions.map((session) => {
+                  const title = cleanTitle(session.title);
+                  const isChat = Boolean(session.isTempChat);
+                  return (
+                    <Motion.div
+                      key={session._id}
+                      variants={staggerItem}
+                      initial="hidden"
+                      animate="show"
+                      exit={{ opacity: 0, x: -12 }}
+                      layout
+                    >
+                      <Card className={`temp-session-card${isChat ? ' is-chat' : ''}`}>
+                        <span className="temp-session-card__icon">
+                          {isChat ? <MessageCircle size={20} /> : <Zap size={20} />}
+                        </span>
+                        <div className="temp-session-card__body">
+                          <div className="temp-session-card__title-row">
+                            <h3>{title}</h3>
+                            <Badge tone={isChat ? 'success' : 'accent'}>
+                              {isChat ? 'Chat room' : 'Meeting link'}
+                            </Badge>
+                          </div>
+                          <div className="temp-session-card__meta">
+                            <span className="temp-session-card__otp">
+                              <span className="temp-session-card__otp-label">OTP</span>
+                              <strong>{session.otp}</strong>
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              iconLeft={copiedTarget === session._id ? <Check size={13} /> : <Copy size={13} />}
+                              onClick={() => handleCopy(session._id, session.otp)}
+                            >
+                              {copiedTarget === session._id ? 'Copied' : 'Copy'}
+                            </Button>
+                          </div>
+                          {(session.date || session.time) && (
+                            <span className="temp-session-card__when">
+                              {[session.date, session.time].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="temp-session-card__actions">
+                          {isChat ? (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              iconLeft={<Users size={15} />}
+                              onClick={() => onOpenInternalChat(session.title)}
+                            >
+                              Enter host chat
+                            </Button>
+                          ) : (
+                            <>
+                              {onOpenRoom && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  iconLeft={<ExternalLink size={15} />}
+                                  onClick={() => onOpenRoom('video', session.link)}
+                                >
+                                  Join video
+                                </Button>
+                              )}
+                              <a
+                                className="ui-btn ui-btn--secondary ui-btn--sm"
+                                href={session.link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <ExternalLink size={15} />
+                                Open link
+                              </a>
+                            </>
+                          )}
+                          <IconButton
+                            label={`Delete ${title}`}
+                            className="icon-btn--danger"
+                            disabled={deletingId === session._id}
+                            onClick={() => handleDelete(session)}
+                          >
+                            {deletingId === session._id ? (
+                              <span className="ui-spinner" aria-hidden="true" />
+                            ) : (
+                              <Trash2 size={16} />
+                            )}
+                          </IconButton>
+                        </div>
+                      </Card>
+                    </Motion.div>
+                  );
+                })}
+              </div>
+            </AnimatePresence>
+          )}
+        </section>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 };
+
 export default TempLabSession;

@@ -1,56 +1,85 @@
 import React, { useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import { Mail, Lock, ArrowLeft, ArrowRight, User, AlertCircle, Check, CheckCircle2 } from 'lucide-react';
 import { API_BASE_URL } from '../config/api';
-import { Mail, Lock, ArrowLeft, User, AlertCircle } from 'lucide-react';
-import { motion } from 'framer-motion';
+import Button from './ui/Button';
+import Alert from './ui/Alert';
+import { Field, Input } from './ui/Field';
+import { EASE } from '../lib/motion';
+
+const roleContent = {
+  Student: {
+    eyebrow: 'Student portal',
+    title: 'Keep your classes, work, and study tools in one place.',
+    art: '/biology_illustration.png',
+    points: [
+      'Join classes with a 6-character code',
+      'Submit assignments and follow your grades',
+      'Review attendance, resources, and class announcements',
+    ],
+  },
+  Teacher: {
+    eyebrow: 'Teacher portal',
+    title: 'Run every class from one clear workspace.',
+    art: '/physics_illustration.png',
+    points: [
+      'Create classes and share join codes',
+      'Post assignments, collect work, and grade submissions',
+      'Track attendance, resources, and class insights',
+    ],
+  },
+};
 
 const AuthPage = ({ role, onBack, onLoginSuccess }) => {
   const [isLogin, setIsLogin] = useState(true);
-  
-  // Form State
+
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  
-  // UI State
-  const [errorMsg, setErrorMsg] = useState('');
+
+  const [notice, setNotice] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+
+  const content = roleContent[role] || roleContent.Student;
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
+    setNotice(null);
     setIsLoading(true);
 
     try {
       if (!isLogin) {
-        // --- REGISTRATION ---
         if (password !== confirmPassword) {
-            setErrorMsg("Passwords do not match!");
-            setIsLoading(false);
-            return;
+          setNotice({ tone: 'danger', message: 'Passwords do not match.' });
+          return;
         }
 
         const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fullName, email, password, role })
-        });
-        const data = await res.json();
-        
-        if (!res.ok) throw new Error(data.message);
-        
-        setIsLogin(true);
-        setErrorMsg("✅ Account Created Successfully! Please Sign In.");
-      } else {
-        // --- LOGIN ---
-        const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, role })
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fullName, email, password, role }),
         });
         const data = await res.json();
 
-        if (!res.ok) throw new Error(data.message);
+        if (!res.ok) throw new Error(data.message || 'Could not create your account.');
+
+        setIsLogin(true);
+        setPassword('');
+        setConfirmPassword('');
+        setNotice({
+          tone: 'success',
+          message: 'Account created. Sign in with your new credentials.',
+        });
+      } else {
+        const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password, role }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) throw new Error(data.message || 'Unable to sign in.');
 
         const loggedInUser = data.user || {};
         const loggedInRole = loggedInUser.role || role;
@@ -62,96 +91,173 @@ const AuthPage = ({ role, onBack, onLoginSuccess }) => {
         onLoginSuccess(loggedInUser);
       }
     } catch (err) {
-      setErrorMsg(err.message);
+      setNotice({
+        tone: 'danger',
+        message: err.message || 'Something went wrong. Please try again.',
+      });
     } finally {
       setIsLoading(false);
     }
   };
 
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: { opacity: 1, transition: { staggerChildren: 0.1, delayChildren: 0.05 } }
-  };
-
-  const itemVariants = {
-    hidden: { opacity: 0, y: 15 },
-    visible: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
+  const toggleMode = () => {
+    setIsLogin((prev) => !prev);
+    setNotice(null);
   };
 
   return (
-    <motion.div className="auth-container" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.4, ease: "easeOut" }}>
-      <motion.button className="back-home-btn" onClick={onBack} whileHover={{ x: -6, color: 'var(--accent)' }} whileTap={{ scale: 0.9 }}>
-        <ArrowLeft size={18} /> Back to Home
-      </motion.button>
+    <Motion.div
+      className="auth-shell"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.3, ease: EASE }}
+    >
+      <aside className="auth-aside">
+        <div className="auth-aside__brand">
+          <span className="auth-aside__mark">
+            <img src="/logo.png" alt="" />
+          </span>
+          LabConnect
+        </div>
 
-      <motion.div className="auth-card" whileHover={{ y: -8, boxShadow: "0 20px 40px rgba(0,0,0,0.08)", borderColor: "var(--accent)" }} transition={{ duration: 0.3 }}>
-        
-        <motion.div key={isLogin ? 'login' : 'signup'} variants={containerVariants} initial="hidden" animate="visible">
-          
-          <motion.div className="auth-header" variants={itemVariants}>
-            <h2>{isLogin ? `${role} Portal` : `Create Account`}</h2>
-            <p style={{ color: 'var(--text-muted)', marginTop: '0.5rem' }}>
-              {isLogin ? 'Enter your credentials to access your account.' : `Register as a new ${role.toLowerCase()} to get started.`}
+        <div className="auth-aside__copy">
+          <span className="auth-aside__eyebrow">{content.eyebrow}</span>
+          <h2 className="auth-aside__title">{content.title}</h2>
+          <ul className="auth-aside__list">
+            {content.points.map((point) => (
+              <li key={point}>
+                <Check size={15} />
+                {point}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <img className="auth-aside__art" src={content.art} alt="" aria-hidden="true" />
+      </aside>
+
+      <div className="auth-main">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="auth-back"
+          iconLeft={<ArrowLeft size={16} />}
+          onClick={onBack}
+        >
+          Back to home
+        </Button>
+
+        <Motion.div
+          key={isLogin ? 'signin' : 'register'}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: EASE }}
+        >
+          <div className="auth-head">
+            <span className="ui-eyebrow">{content.eyebrow}</span>
+            <h1 className="auth-title">{isLogin ? 'Welcome back' : 'Create your account'}</h1>
+            <p className="auth-subtitle">
+              {isLogin
+                ? `Sign in to open your ${role.toLowerCase()} dashboard.`
+                : `Register as a ${role.toLowerCase()} to get started with LabConnect.`}
             </p>
-          </motion.div>
+          </div>
 
-          {errorMsg && <div style={{ background: errorMsg.includes('✅') ? '#dcfce7' : '#fee2e2', color: errorMsg.includes('✅') ? '#16a34a' : '#ef4444', padding: '0.75rem', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>{errorMsg.includes('✅') ? null : <AlertCircle size={16}/>} {errorMsg}</div>}
+          {notice && (
+            <Alert
+              tone={notice.tone}
+              icon={notice.tone === 'danger' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+              style={{ marginBottom: '1rem' }}
+            >
+              {notice.message}
+            </Alert>
+          )}
 
           <form className="auth-form" onSubmit={handleAuthSubmit}>
-            
             {!isLogin && (
-              <motion.div className="input-group" variants={itemVariants}>
-                <label>Full Name</label>
-                <div className="input-with-icon">
-                  <User className="input-icon" size={18} />
-                  <input type="text" placeholder="Enter Full Name" value={fullName} onChange={e => setFullName(e.target.value)} required />
-                </div>
-              </motion.div>
+              <Field label="Full name" htmlFor="auth-fullname">
+                <Input
+                  id="auth-fullname"
+                  type="text"
+                  icon={<User size={16} />}
+                  placeholder="Ada Lovelace"
+                  autoComplete="name"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                />
+              </Field>
             )}
 
-            <motion.div className="input-group" variants={itemVariants}>
-              <label>{role === 'Teacher' ? 'Email or Employee ID' : 'Email Address'}</label>
-              <div className="input-with-icon">
-                <Mail className="input-icon" size={18} />
-                <input type={role === 'Teacher' ? 'text' : 'email'} placeholder={role === 'Teacher' ? 'name@example.com or EMP-123' : 'name@example.com'} value={email} onChange={e => setEmail(e.target.value)} required />
-              </div>
-            </motion.div>
+            <Field label="Email address" htmlFor="auth-email">
+              <Input
+                id="auth-email"
+                type="email"
+                icon={<Mail size={16} />}
+                placeholder="you@school.edu"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </Field>
 
-            <motion.div className="input-group" variants={itemVariants}>
-              <label>Password</label>
-              <div className="input-with-icon">
-                <Lock className="input-icon" size={18} />
-                <input type="password" placeholder="••••••••" value={password} onChange={e => setPassword(e.target.value)} required />
-              </div>
-            </motion.div>
+            <Field label="Password" htmlFor="auth-password">
+              <Input
+                id="auth-password"
+                type="password"
+                icon={<Lock size={16} />}
+                placeholder={isLogin ? 'Enter your password' : 'Create a password'}
+                autoComplete={isLogin ? 'current-password' : 'new-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </Field>
 
             {!isLogin && (
-              <motion.div className="input-group" variants={itemVariants}>
-                <label>Confirm Password</label>
-                <div className="input-with-icon">
-                  <Lock className="input-icon" size={18} />
-                  <input type="password" placeholder="••••••••" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required />
-                </div>
-              </motion.div>
+              <Field label="Confirm password" htmlFor="auth-confirm-password">
+                <Input
+                  id="auth-confirm-password"
+                  type="password"
+                  icon={<Lock size={16} />}
+                  placeholder="Re-enter your password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                />
+              </Field>
             )}
 
-            <motion.button type="submit" className="btn primary-btn full-width" variants={itemVariants} whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.95 }} disabled={isLoading}>
-              {isLoading ? 'logging in' : isLogin ? 'Sign In Directly' : 'Create Account'}
-            </motion.button>
+            <Button
+              type="submit"
+              fullWidth
+              size="lg"
+              loading={isLoading}
+              className="auth-submit"
+              iconRight={isLoading ? undefined : <ArrowRight size={16} />}
+            >
+              {isLoading
+                ? isLogin
+                  ? 'Signing in…'
+                  : 'Creating account…'
+                : isLogin
+                  ? `Sign in to ${role.toLowerCase()} portal`
+                  : 'Create account'}
+            </Button>
           </form>
 
-          <motion.div className="auth-footer" variants={itemVariants}>
-            <p>
-              {isLogin ? "Don't have an account? " : "Already have an account? "}
-              <button type="button" className="toggle-auth-btn" onClick={() => { setIsLogin(!isLogin); setErrorMsg(''); }}>
-                {isLogin ? 'Sign Up Now' : 'Sign In'}
-              </button>
-            </p>
-          </motion.div>
-
-        </motion.div>
-      </motion.div>
-    </motion.div>
+          <div className="auth-footer">
+            {isLogin ? "Don't have an account? " : 'Already have an account? '}
+            <button type="button" className="auth-toggle" onClick={toggleMode}>
+              {isLogin ? 'Create one' : 'Sign in instead'}
+            </button>
+          </div>
+        </Motion.div>
+      </div>
+    </Motion.div>
   );
 };
+
 export default AuthPage;

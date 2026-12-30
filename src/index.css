@@ -1,115 +1,70 @@
-/* =========================================
-   1. CORE VARIABLES & THEME
-========================================= */
-:root {
-  --bg-main: #f4f7f6;
-  --bg-card: #ffffff;
-  --text-main: #2c3e50;
-  --text-muted: #7f8c8d;
-  --accent: #2980b9;
-  --accent-hover: #21618c;
-  --border: #e0e6ed;
-}
-
-[data-theme='dark'] {
-  --bg-main: #0f172a;
-  --bg-card: #1e293b;
-  --text-main: #f8fafc;
-  --text-muted: #94a3b8;
-  --accent: #3b82f6;
-  --accent-hover: #60a5fa;
-  --border: #334155;
-}
+@import './styles/tokens.css';
+@import './styles/base.css';
+@import './styles/components.css';
+@import './styles/home.css';
+@import './styles/auth.css';
+@import './styles/dashboard.css';
+@import './styles/screens.css';
 
 /* =========================================
-   2. GLOBAL RESET & ANIMATED BACKGROUND
-========================================= */
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
-}
-
-body {
-  background: linear-gradient(-45deg, var(--bg-main), var(--border), var(--bg-card), var(--bg-main));
-  background-size: 400% 400%;
-  animation: smoothBackground 15s ease infinite;
-  color: var(--text-main);
-  -webkit-font-smoothing: antialiased;
-}
-
-@keyframes smoothBackground {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-#root { min-height: 100vh; display: flex; flex-direction: column; }
-.app-container { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-
-/* =========================================
-   3. NAVBAR
-========================================= */
-.navbar {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 1rem 2rem; background-color: var(--bg-card);
-  border-bottom: 1px solid var(--border); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02); z-index: 10;
-}
-.brand { display: flex; align-items: center; gap: 0.75rem; color: var(--accent); cursor: pointer; }
-.brand h1 { font-size: 1.5rem; font-weight: 700; }
-.nav-actions { display: flex; align-items: center; gap: 1rem; }
-.theme-toggle, .logout-btn {
-  background: var(--bg-main); border: 1px solid var(--border); color: var(--text-muted);
-  cursor: pointer; padding: 0.6rem; border-radius: 50%; display: flex;
-}
-.theme-toggle:hover { color: var(--accent); border-color: var(--accent); }
-.logout-btn:hover { color: #e74c3c; border-color: #e74c3c; }
-
-/* =========================================
-   4. LAYOUT WRAPPERS & HOME PORTAL
+   1. APP LAYOUT WRAPPERS
 ========================================= */
 .app-container.locked { max-height: 100vh; overflow: hidden; }
-.main-wrapper.locked { max-height: calc(100vh - 70px); overflow: hidden; }
 
-.main-wrapper { flex: 1; display: flex; flex-direction: column; height: calc(100vh - 70px); min-height: 0; }
-.centered-view { flex: 1; display: flex; justify-content: center; align-items: center; padding: 2rem; }
-
-.home-portal { display: flex; flex-direction: column; align-items: center; gap: 2.5rem; width: 100%; max-width: 800px; }
-.portal-header { text-align: center; }
-.portal-header h2 { font-size: 2.5rem; margin-bottom: 0.5rem; font-weight: 800;}
-.subtitle { color: var(--text-muted); font-size: 1.1rem; }
-
-.portal-cards { display: flex; gap: 2rem; width: 100%; justify-content: center; perspective: 1000px; }
-.portal-card {
-  background-color: var(--bg-card); border: 1px solid var(--border); border-radius: 12px;
-  padding: 3rem 2rem; width: 100%; max-width: 320px; display: flex; flex-direction: column;
-  align-items: center; text-align: center; cursor: pointer;
+.main-wrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--topbar-height));
+  min-height: 0;
 }
-.icon-wrapper { background-color: rgba(41, 128, 185, 0.1); color: var(--accent); padding: 1.5rem; border-radius: 50%; margin-bottom: 1.5rem; }
-.portal-card h3 { font-size: 1.3rem; margin-bottom: 1rem; }
-.portal-card p { color: var(--text-muted); line-height: 1.5; }
+
+.main-wrapper.locked {
+  max-height: calc(100vh - var(--topbar-height));
+  overflow: hidden;
+}
 
 /* =========================================
-   5. AUTH & LOGIN FORMS
+   2. LEGACY FORM & CARD PRIMITIVES
+   (used by screens pending migration)
 ========================================= */
-.auth-container { width: 100%; max-width: 400px; }
-.back-home-btn { display: flex; align-items: center; gap: 0.5rem; background: none; border: none; color: var(--text-muted); cursor: pointer; margin-bottom: 1.5rem; font-weight: 600; }
-.auth-card { background: var(--bg-card); padding: 2.5rem; border-radius: 12px; border: 1px solid var(--border); }
-.auth-header { text-align: center; margin-bottom: 2rem; }
-.auth-form { display: flex; flex-direction: column; gap: 1rem; }
-.input-group label { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.5rem; display: block;}
+.auth-card {
+  background: var(--bg-surface);
+  padding: 1.5rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+}
+.input-group label { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.5rem; display: block; }
 .input-with-icon { position: relative; display: flex; align-items: center; }
-.input-icon { position: absolute; left: 1rem; color: var(--text-muted); }
-.input-with-icon input { width: 100%; padding: 0.75rem 1rem 0.75rem 2.5rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-main); color: var(--text-main); outline: none; }
-.input-with-icon input:focus { border-color: var(--accent); }
-.btn { padding: 0.75rem; border-radius: 8px; font-weight: 600; cursor: pointer; border: none; display: flex; justify-content: center; align-items: center; gap: 0.5rem; }
-.primary-btn { background: var(--accent); color: white; }
+.input-icon { position: absolute; left: 1rem; color: var(--text-tertiary); }
+.input-with-icon input {
+  width: 100%;
+  padding: 0.65rem 0.9rem 0.65rem 2.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.input-with-icon input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.btn {
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+  border: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  transition: background-color var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+.primary-btn { background: var(--accent); color: var(--on-accent); }
 .primary-btn:hover { background: var(--accent-hover); }
 .full-width { width: 100%; margin-top: 1rem; }
-.auth-footer { margin-top: 1.5rem; text-align: center; font-size: 0.9rem;}
-.toggle-auth-btn { background: none; border: none; color: var(--accent); font-weight: 600; cursor: pointer; }
 
 /* =========================================
    6. 3D DASHBOARD & SIDEBAR

@@ -1,130 +1,396 @@
-import React, { useState, useEffect, useContext } from 'react';
-import { API_BASE_URL } from '../../config/api';
-import { motion } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { BookOpen, Link as LinkIcon, Plus, Copy, AlertCircle } from 'lucide-react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  Link as LinkIcon,
+  Plus,
+  RefreshCw,
+  Trash2,
+  UploadCloud,
+} from 'lucide-react';
+import { apiFetch } from '../../config/api';
 import { AppContext } from '../../context/AppContext';
+import { staggerContainer, staggerItem } from '../../lib/motion';
+import Alert from '../ui/Alert';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import { Field, Input, Select, Textarea } from '../ui/Field';
+import IconButton from '../ui/IconButton';
+import PageHeader from '../ui/PageHeader';
+import Skeleton from '../ui/Skeleton';
 
-const itemVariants = {
-  hidden: { opacity: 0, y: 15 },
-  show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
+const EMPTY_FORM = { title: '', description: '', url: '', classGroup: 'General' };
+const PAGE_SIZE = 10;
+
+const formatDate = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
 const ResourceRoom = () => {
+  const { currentUser } = useContext(AppContext);
   const [resources, setResources] = useState([]);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [url, setUrl] = useState('');
-  const [classGroup, setClassGroup] = useState('General');
-  const [isLoading, setIsLoading] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [classes, setClasses] = useState([]);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
-  const fetchResources = async () => {
-      try {
-          const res = await fetch(`${API_BASE_URL}/api/resources`);
-          const data = await res.json();
-          if (res.ok) setResources(data);
-      } catch (err) {
-          setErrorMsg("Could not fetch resources from MongoDB database.");
-      }
-  };
-
-  useEffect(() => {
-      fetchResources();
+  const fetchResources = useCallback(async (pageToLoad = 1, append = false) => {
+    if (append) setIsLoadingMore(true);
+    else {
+      setIsLoading(true);
+      setErrorMsg('');
+    }
+    try {
+      const params = new URLSearchParams({
+        page: String(pageToLoad),
+        limit: String(PAGE_SIZE),
+      });
+      const res = await apiFetch(`/api/resources?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to fetch resources.');
+      const data = await res.json();
+      const items = Array.isArray(data.items) ? data.items : [];
+      setResources((prev) => (append ? [...prev, ...items] : items));
+      setTotal(data.total || 0);
+      setPage(data.page || pageToLoad);
+      setHasMore(Boolean(data.hasMore));
+    } catch (err) {
+      console.error('Failed to fetch resources:', err);
+      setErrorMsg('Could not fetch resources from the database.');
+    } finally {
+      setIsLoading(false);
+      setIsLoadingMore(false);
+    }
   }, []);
 
-  const { currentUser } = useContext(AppContext);
-
-  const handleShare = async (e) => {
-    e.preventDefault();
-    setIsLoading(true);
-    setErrorMsg('');
+  const fetchClasses = useCallback(async () => {
     try {
-        const payload = { title, description, url, classGroup, uploadedBy: currentUser?.fullName || 'Teacher Admin' };
-        const res = await fetch(`${API_BASE_URL}/api/resources`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        
-        if (!res.ok) throw new Error("Failed to post resource to Database.");
-        
-        // Reset form
-        setTitle(''); setDescription(''); setUrl(''); 
-        fetchResources(); // Refresh DB
+      const res = await apiFetch('/api/classes/me');
+      if (res.ok) {
+        const data = await res.json();
+        setClasses(Array.isArray(data) ? data : []);
+      }
     } catch (err) {
-        setErrorMsg(err.message);
+      console.error('Failed to fetch classes:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchResources(1, false);
+    fetchClasses();
+  }, [fetchResources, fetchClasses]);
+
+  const classGroups = useMemo(() => {
+    const groups = ['General'];
+    classes.forEach((cls) => {
+      if (cls.courseName && !groups.includes(cls.courseName)) groups.push(cls.courseName);
+    });
+    return groups;
+  }, [classes]);
+
+  const ownsResource = (resource) => {
+    if (resource.createdBy) return String(resource.createdBy) === String(currentUser?.id || currentUser?._id);
+    return resource.uploadedBy === (currentUser?.fullName || '');
+  };
+
+  const updateField = (field, value) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    if (successMsg) setSuccessMsg('');
+  };
+
+  const handleShare = async (event) => {
+    event.preventDefault();
+    if (!form.title.trim() || !form.description.trim() || !form.url.trim()) return;
+
+    setIsSaving(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const payload = {
+        title: form.title.trim(),
+        description: form.description.trim(),
+        url: form.url.trim(),
+        classGroup: form.classGroup,
+      };
+
+      const res = await apiFetch('/api/resources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || 'Failed to post resource to the database.');
+      }
+
+      setForm((prev) => ({ ...EMPTY_FORM, classGroup: prev.classGroup }));
+      setSuccessMsg(`"${payload.title}" was added to the resource vault.`);
+      await fetchResources(1, false);
+    } catch (err) {
+      console.error('Failed to share resource:', err);
+      setErrorMsg(err.message || 'Failed to post resource.');
     } finally {
-        setIsLoading(false);
+      setIsSaving(false);
+    }
+  };
+
+  const handleDelete = async (resource) => {
+    const confirmed = window.confirm(`Delete "${resource.title}"? Students will no longer see it.`);
+    if (!confirmed) return;
+    setDeletingId(resource._id);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await apiFetch(`/api/resources/${resource._id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || 'Resource could not be deleted.');
+      }
+      setSuccessMsg(`"${resource.title}" was removed from the resource vault.`);
+      await fetchResources(1, false);
+    } catch (err) {
+      console.error('Failed to delete resource:', err);
+      setErrorMsg(err.message || 'Resource could not be deleted.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show" style={{ maxWidth: '900px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-      
-      {/* Upload Panel */}
-      <PopCard>
-        <h2 style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}><BookOpen color="var(--accent)" /> Share Resources</h2>
-        
-        {errorMsg && <div style={{ background: '#fee2e2', color: '#ef4444', padding: '0.75rem', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}><AlertCircle size={16}/> {errorMsg}</div>}
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Classroom"
+        title="Resource Bank"
+        subtitle="Share links, documents, and videos with your classes in one central library."
+      />
 
-        <form onSubmit={handleShare} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-           <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-               <div style={{ flex: 1, minWidth: '240px' }}>
-                    <label style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem', display: 'block' }}>Resource Title</label>
-                    <input type="text" value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Physics Midterm Cheatsheet" style={{ width: '100%', padding: '0.75rem 1rem', border: '1px solid var(--border)', borderRadius: '8px', background: 'var(--bg-main)', color: 'var(--text-main)', outline: 'none' }} required />
-               </div>
-               <div style={{ flex: 1, minWidth: '180px' }}>
-                   <label style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem', display: 'block' }}>Target Class Group</label>
-                   <select value={classGroup} onChange={e => setClassGroup(e.target.value)} style={{ width: '100%', padding: '0.75rem 1rem', border: '1px solid var(--border)', borderRadius: '8px', background: 'var(--bg-main)', color: 'var(--text-main)', outline: 'none' }}>
-                        <option value="General">General Broadcast</option>
-                        <option value="Bio 101">Bio 101</option>
-                        <option value="Chem 201">Chem 201</option>
-                   </select>
-               </div>
-           </div>
+      {errorMsg && (
+        <Alert
+          tone="danger"
+          icon={<AlertCircle size={16} />}
+          className="screen-alert"
+        >
+          <div className="calendar-alert">
+            <span>{errorMsg}</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              iconLeft={<RefreshCw size={14} />}
+              onClick={() => fetchResources(1, false)}
+            >
+              Try again
+            </Button>
+          </div>
+        </Alert>
+      )}
 
-           <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem', display: 'block' }}>Document URL (Web Link, PDF Drop, Video)</label>
-                <div style={{ position: 'relative' }}>
-                    <LinkIcon size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                    <input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://..." style={{ width: '100%', padding: '0.75rem 1rem 0.75rem 2.8rem', border: '1px solid var(--border)', borderRadius: '8px', background: 'var(--bg-main)', color: 'var(--text-main)', outline: 'none' }} required />
-                </div>
-           </div>
+      <div className="workspace-grid">
+        <Card className="panel-card">
+          <div className="panel-card__head">
+            <h2>
+              <span className="panel-heading-inline">
+                <BookOpen size={17} />
+                Share a resource
+              </span>
+            </h2>
+            <p>Publish a resource so students can find it in their library.</p>
+          </div>
 
-           <div>
-              <label style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem', display: 'block' }}>Context / Description</label>
-              <textarea value={description} onChange={e => setDescription(e.target.value)} rows="3" placeholder="Briefly describe what this resource contains..." style={{ width: '100%', padding: '0.75rem 1rem', border: '1px solid var(--border)', borderRadius: '8px', background: 'var(--bg-main)', color: 'var(--text-main)', outline: 'none', resize: 'vertical' }} required></textarea>
-           </div>
+          {successMsg && (
+            <Alert tone="success" icon={<CheckCircle2 size={16} />}>
+              {successMsg}
+            </Alert>
+          )}
 
-           <button type="submit" disabled={isLoading} className="btn primary-btn" style={{ alignSelf: 'flex-start', display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem', opacity: isLoading ? 0.7 : 1 }}><Plus size={18} /> {isLoading ? 'Posting to DB...' : 'Post Resource to Hub'}</button>
-        </form>
-      </PopCard>
+          <form className="form-stack" onSubmit={handleShare}>
+            <Field label="Resource title" htmlFor="resource-title">
+              <Input
+                id="resource-title"
+                type="text"
+                placeholder="e.g. Physics Midterm Cheatsheet"
+                value={form.title}
+                onChange={(event) => updateField('title', event.target.value)}
+                required
+              />
+            </Field>
 
-      {/* Vault Roster */}
-      <PopCard>
-        <h3 style={{ marginBottom: '1.5rem', fontSize: '1.2rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border)' }}>Resource Vault (MongoDB)</h3>
-        
-        {resources.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)', background: 'var(--bg-main)', borderRadius: '12px' }}><i>No resources uploaded to database yet.</i></div>
-        ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {resources.map((res) => (
-                    <motion.div key={res._id} variants={itemVariants} style={{ background: 'var(--bg-main)', border: '1px solid var(--border)', padding: '1.25rem', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', flexWrap: 'wrap' }}>
-                        <div>
-                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0284c7', background: '#e0f2fe', padding: '0.2rem 0.6rem', borderRadius: '12px', marginBottom: '0.5rem', display: 'inline-block' }}>{res.classGroup}</span>
-                            <h4 style={{ fontSize: '1.1rem', marginBottom: '0.4rem', color: 'var(--text-main)' }}>{res.title}</h4>
-                            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.75rem', lineHeight: 1.5 }}>{res.description}</p>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Uploaded by {res.uploadedBy} • {new Date(res.createdAt).toLocaleDateString()}</div>
-                        </div>
-                        <a href={res.url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '0.5rem 0.8rem', borderRadius: '8px', cursor: 'pointer', color: 'var(--text-main)', textDecoration: 'none', fontWeight: 600, fontSize: '0.85rem' }}><Copy size={16} /> Open Link</a>
-                    </motion.div>
+            <Field label="Target class group" htmlFor="resource-group">
+              <Select
+                id="resource-group"
+                value={form.classGroup}
+                onChange={(event) => updateField('classGroup', event.target.value)}
+              >
+                {classGroups.map((group) => (
+                  <option key={group} value={group}>
+                    {group === 'General' ? 'General Broadcast' : group}
+                  </option>
                 ))}
-            </div>
-        )}
-      </PopCard>
+              </Select>
+            </Field>
 
-    </motion.div>
+            <Field
+              label="Document URL"
+              htmlFor="resource-url"
+              hint="Paste a web link, PDF drop, or video URL."
+            >
+              <Input
+                id="resource-url"
+                type="url"
+                icon={<LinkIcon size={15} />}
+                placeholder="https://..."
+                value={form.url}
+                onChange={(event) => updateField('url', event.target.value)}
+                required
+              />
+            </Field>
+
+            <Field label="Context / description" htmlFor="resource-description">
+              <Textarea
+                id="resource-description"
+                rows={3}
+                placeholder="Briefly describe what this resource contains..."
+                value={form.description}
+                onChange={(event) => updateField('description', event.target.value)}
+                required
+              />
+            </Field>
+
+            <Button
+              type="submit"
+              variant="primary"
+              fullWidth
+              loading={isSaving}
+              iconLeft={!isSaving ? <Plus size={16} /> : null}
+            >
+              {isSaving ? 'Posting resource...' : 'Post resource to hub'}
+            </Button>
+          </form>
+        </Card>
+
+        <section className="workspace-col" aria-labelledby="resource-vault-title">
+          <div className="ui-section-head">
+            <h2 className="ui-section-title" id="resource-vault-title">
+              Resource vault
+            </h2>
+            <Badge tone="neutral">
+              {total} {total === 1 ? 'resource' : 'resources'}
+            </Badge>
+          </div>
+
+          {isLoading ? (
+            <div className="resource-list" aria-hidden="true">
+              {[0, 1].map((item) => (
+                <Card className="resource-row" key={item}>
+                  <div className="resource-row__main">
+                    <Skeleton width={36} height={36} radius="8px" />
+                    <div className="resource-row__body">
+                      <Skeleton width="50%" height={15} />
+                      <Skeleton width="80%" height={12} />
+                    </div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : resources.length === 0 ? (
+            <EmptyState
+              media={
+                <span className="empty-state-icon">
+                  <UploadCloud size={22} />
+                </span>
+              }
+              title="No resources uploaded yet"
+              description="Share your first resource using the form. Students will see it in their Resource Library."
+            />
+          ) : (
+            <>
+              <Motion.div
+                className="resource-list"
+                variants={staggerContainer}
+                initial="hidden"
+                animate="show"
+              >
+                {resources.map((resource) => (
+                  <Card
+                    key={resource._id}
+                    className="resource-row"
+                    variants={staggerItem}
+                  >
+                    <div className="resource-row__main">
+                      <span className="resource-row__icon">
+                        <FileText size={18} />
+                      </span>
+                      <div className="resource-row__body">
+                        <h3>{resource.title}</h3>
+                        {resource.description && <p>{resource.description}</p>}
+                        <div className="resource-row__meta">
+                          <Badge tone="neutral">
+                            {resource.classGroup === 'General' ? 'General Broadcast' : resource.classGroup}
+                          </Badge>
+                          {resource.uploadedBy && <span>Uploaded by {resource.uploadedBy}</span>}
+                          {formatDate(resource.createdAt) && <span>· {formatDate(resource.createdAt)}</span>}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="resource-row__actions">
+                      <a
+                        className="ui-btn ui-btn--secondary ui-btn--sm"
+                        href={resource.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open link
+                        <ExternalLink size={14} />
+                      </a>
+                      {ownsResource(resource) && (
+                        <IconButton
+                          label={`Delete ${resource.title}`}
+                          className="icon-btn--danger"
+                          disabled={deletingId === resource._id}
+                          onClick={() => handleDelete(resource)}
+                        >
+                          {deletingId === resource._id ? (
+                            <span className="ui-spinner" aria-hidden="true" />
+                          ) : (
+                            <Trash2 size={15} />
+                          )}
+                        </IconButton>
+                      )}
+                    </div>
+                  </Card>
+                ))}
+              </Motion.div>
+              {hasMore && (
+                <div className="load-more-row">
+                  <Button
+                    variant="secondary"
+                    loading={isLoadingMore}
+                    onClick={() => fetchResources(page + 1, true)}
+                  >
+                    {isLoadingMore ? 'Loading...' : `Load more resources (${total - resources.length} left)`}
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+    </Motion.div>
   );
 };
 

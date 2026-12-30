@@ -1,26 +1,129 @@
-import React, { useContext } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { Video } from 'lucide-react';
-import { AppContext } from '../../context/AppContext';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import { AlertCircle, RefreshCw, Video } from 'lucide-react';
+import { apiFetch } from '../../config/api';
+import { staggerContainer } from '../../lib/motion';
+import { isSessionLive, isTemporarySession, sortSessionsByLive } from '../../lib/sessions';
+import MeetingCard from '../MeetingCard';
+import Alert from '../ui/Alert';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import PageHeader from '../ui/PageHeader';
+import Skeleton from '../ui/Skeleton';
 
-const MeetingsView = () => {
-  const { meetings = [] } = useContext(AppContext) || {};
+const POLL_INTERVAL_MS = 10000;
+
+const MeetingsView = ({ onOpenRoom }) => {
+  const [meetings, setMeetings] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const fetchMeetings = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setIsLoading(true);
+      setError('');
+    }
+    try {
+      const res = await apiFetch('/api/sessions');
+      if (!res.ok) throw new Error('Failed to load live classes.');
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : [];
+      setMeetings(sortSessionsByLive(list.filter((session) => !isTemporarySession(session))));
+      if (silent) setError('');
+    } catch (err) {
+      console.error('Failed to fetch live classes:', err);
+      if (!silent) setError('Unable to load live classes right now.');
+    } finally {
+      if (!silent) setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchMeetings();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchMeetings({ silent: true });
+      }
+    }, POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [fetchMeetings]);
+
+  const liveCount = useMemo(
+    () => meetings.filter((meeting) => isSessionLive(meeting)).length,
+    [meetings]
+  );
+
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
-      <h1 style={{ fontSize: 'clamp(1.75rem, 4vw, 2.2rem)', fontWeight: 800, marginBottom: '2.5rem', color: 'var(--text-main)' }}>Live Classes</h1>
-      <motion.div variants={containerVariants} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-        <AnimatePresence>
-          {meetings.map(meeting => (
-            <PopCard key={meeting.id} style={{ display: 'flex', padding: '1.5rem', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }} exit={{opacity: 0, y: -20}}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}><div style={{ background: 'rgba(2, 132, 199, 0.1)', padding: '1rem', borderRadius: '12px', color: '#0284c7', flexShrink: 0 }}><Video size={24}/></div><div><h4 style={{ fontWeight: 700, fontSize: '1.1rem', marginBottom: '0.3rem', color: 'var(--text-main)' }}>{meeting.title}</h4><p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>{meeting.date} at {meeting.time}</p></div></div>
-              <a href={meeting.link} target="_blank" rel="noopener noreferrer" className="btn primary-btn" style={{ fontSize: '0.9rem', padding: '0.6rem 1.5rem' }}>Join Live</a>
-            </PopCard>
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Schedule"
+        title="Live Classes"
+        subtitle="Join scheduled and live sessions hosted by your instructors. This list updates automatically."
+        actions={
+          <div className="meetings-refresh-meta">
+            {liveCount > 0 && (
+              <Badge tone="success" dot>
+                {liveCount} live now
+              </Badge>
+            )}
+            <span className="meetings-refresh-note">Auto-refreshing</span>
+          </div>
+        }
+      />
+
+      {error && (
+        <Alert tone="danger" icon={<AlertCircle size={16} />} className="screen-alert">
+          <div className="calendar-alert">
+            <span>{error}</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              iconLeft={<RefreshCw size={14} />}
+              onClick={() => fetchMeetings()}
+            >
+              Try again
+            </Button>
+          </div>
+        </Alert>
+      )}
+
+      {isLoading ? (
+        <div className="meeting-list" aria-hidden="true">
+          {[0, 1].map((item) => (
+            <Card className="meeting-card" key={item}>
+              <div className="meeting-card__body">
+                <Skeleton width="55%" height={15} />
+                <Skeleton width="40%" height={12} />
+              </div>
+            </Card>
           ))}
-          {meetings.length === 0 && <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '2rem' }}>No live classes scheduled currently.</p>}
-        </AnimatePresence>
-      </motion.div>
-    </motion.div>
+        </div>
+      ) : meetings.length === 0 ? (
+        <EmptyState
+          media={
+            <span className="empty-state-icon">
+              <Video size={22} />
+            </span>
+          }
+          title="No live classes scheduled"
+          description="When your instructor starts or schedules a live session, it will appear here automatically with a built-in video room."
+        />
+      ) : (
+        <Motion.div className="meeting-list" variants={staggerContainer} initial="hidden" animate="show">
+          {meetings.map((meeting) => (
+            <MeetingCard
+              key={meeting._id || meeting.id}
+              meeting={meeting}
+              role="Student"
+              onJoin={onOpenRoom ? (item) => onOpenRoom('video', item.link) : undefined}
+            />
+          ))}
+        </Motion.div>
+      )}
+    </Motion.div>
   );
 };
+
 export default MeetingsView;

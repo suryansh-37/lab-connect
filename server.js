@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
@@ -15,6 +16,11 @@ import { Attendance } from './src/models/Attendance.js';
 import { Announcement } from './src/models/Announcement.js';
 
 dotenv.config();
+
+const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex');
+if (!process.env.JWT_SECRET) {
+    console.warn('⚠️ JWT_SECRET is not set in .env — using a random per-process secret (sessions reset on restart).');
+}
 
 const app = express();
 app.use(cors({
@@ -38,6 +44,163 @@ if (!MONGODB_URI) {
     console.error("❌ MONGODB_URI is extremely missing from your .env file!");
     process.exit(1);
 }
+
+// ==========================================
+// 🧰 SHARED HELPERS
+// ==========================================
+
+const ALLOWED_ROLES = ['Student', 'Teacher'];
+
+const isValidObjectId = (value) => Boolean(value) && mongoose.Types.ObjectId.isValid(String(value));
+
+const escapeRegex = (value = '') => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const cleanText = (value, maxLength = 500) => {
+    if (typeof value !== 'string') return '';
+    return value.trim().slice(0, maxLength);
+};
+
+const normalizeEmail = (value) => cleanText(value, 254).toLowerCase();
+
+const normalizeDueDate = (value) => {
+    if (value === undefined) return { ok: true, skip: true };
+    if (value === null || value === '') return { ok: true, value: null };
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return { ok: false };
+    return { ok: true, value: date };
+};
+
+const parsePagination = (req, defaultLimit = 20, maxLimit = 50) => {
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || defaultLimit, 1), maxLimit);
+    return { page, limit };
+};
+
+const getAccessibleClasses = async (userId, role) => {
+    if (role === 'Teacher') return Class.find({ teacherId: userId });
+    if (role === 'Student') return Class.find({ enrolledStudents: userId });
+    return [];
+};
+
+const getAccessibleClassNames = async (userId, role) => {
+    const classes = await getAccessibleClasses(userId, role);
+    return {
+        classes,
+        ids: classes.map((cls) => cls._id),
+        names: classes.map((cls) => cls.courseName)
+    };
+};
+
+const findOwnedClass = async (classId, teacherId) => {
+    if (!isValidObjectId(classId)) return null;
+    return Class.findOne({ _id: classId, teacherId });
+};
+
+const isClassMember = async (cls, userId) => {
+    if (!cls) return false;
+    if (String(cls.teacherId) === String(userId)) return true;
+    return cls.enrolledStudents.some((id) => String(id._id || id) === String(userId));
+};
+
+const assignmentBelongsToTeacher = async (assignment, teacherId) => {
+    if (assignment.createdBy && String(assignment.createdBy) === String(teacherId)) return true;
+    if (assignment.classId && isValidObjectId(assignment.classId)) {
+        const cls = await Class.findOne({ _id: assignment.classId, teacherId });
+        if (cls) return true;
+    }
+    if (assignment.className) {
+        const cls = await Class.findOne({ teacherId, courseName: assignment.className });
+        if (cls) return true;
+    }
+    return false;
+};
+
+const canStudentAccessAssignment = async (assignment, studentId) => {
+    if (assignment.classId && isValidObjectId(assignment.classId)) {
+        const cls = await Class.findById(assignment.classId);
+        if (!cls) return false;
+        return cls.enrolledStudents.some((id) => String(id._id || id) === String(studentId));
+    }
+    if (!assignment.className) return false;
+    const cls = await Class.findOne({ courseName: assignment.className, enrolledStudents: studentId });
+    return Boolean(cls);
+};
+
+const sanitizeAssignmentForStudent = (assignment, studentId) => {
+    const plain = typeof assignment.toObject === 'function' ? assignment.toObject() : { ...assignment };
+    plain.submissions = (plain.submissions || [])
+        .filter((sub) => String(sub.studentId?._id || sub.studentId) === String(studentId))
+        .map((sub) => ({
+            ...sub,
+            studentId: sub.studentId?._id || sub.studentId
+        }));
+    return plain;
+};
+
+const assignmentAccessFilter = (ids, names) => {
+    const clauses = [];
+    if (ids.length > 0) clauses.push({ classId: { $in: ids } });
+    if (names.length > 0) clauses.push({ className: { $in: names } });
+    return clauses.length > 0 ? { $or: clauses } : null;
+};
+
+const resourceAccessFilter = async (userId, role) => {
+    const { names } = await getAccessibleClassNames(userId, role);
+    const clauses = [{ classGroup: 'General' }];
+    if (names.length > 0) clauses.push({ classGroup: { $in: names } });
+    return { names, filter: { $or: clauses } };
+};
+
+const canManageSession = (session, userId) =>
+    !session.createdBy || String(session.createdBy) === String(userId);
+
+const displayNameFor = (user) => `${user.fullName || user.name || 'User'} (${user.role})`;
+
+const JITSI_DOMAIN = cleanText(process.env.JITSI_DOMAIN, 200) || 'jitsi.riot.im';
+
+const generateJitsiLink = () => {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    let suffix = '';
+    for (let i = 0; i < 10; i += 1) {
+        suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    return `https://${JITSI_DOMAIN}/labconnect-${suffix}`;
+};
+
+const roomPresence = {};
+
+const prunePresence = (roomId) => {
+    if (!roomPresence[roomId]) return;
+    const now = Date.now();
+    for (const key in roomPresence[roomId]) {
+        if (now - roomPresence[roomId][key].lastSeen > 6000) {
+            delete roomPresence[roomId][key];
+        }
+    }
+};
+
+const authorizeMessageRoom = async (roomId, req) => {
+    if (!roomId || typeof roomId !== 'string' || roomId.length > 200) {
+        return { allowed: false, status: 400, message: 'Invalid room.' };
+    }
+    if (req.user) {
+        if (roomId === 'global-stream' || roomId === 'General') {
+            return { allowed: true, session: null };
+        }
+        const session = await Session.findOne({ title: roomId });
+        if (session) return { allowed: true, session };
+        return { allowed: false, status: 404, message: 'Room not found.' };
+    }
+    const session = await Session.findOne({ title: roomId });
+    if (!session) {
+        return {
+            allowed: false,
+            status: 403,
+            message: 'Guest access is only available for active shared sessions.'
+        };
+    }
+    return { allowed: true, session };
+};
 
 const seedDemoUsers = async () => {
     try {
@@ -105,8 +268,25 @@ mongoose.connect(MONGODB_URI)
 
 app.post('/api/auth/register', async (req, res) => {
     try {
-        const { fullName, email, password, role } = req.body;
-        const exists = await User.findOne({ email });
+        const fullName = cleanText(req.body.fullName, 120);
+        const email = normalizeEmail(req.body.email);
+        const password = typeof req.body.password === 'string' ? req.body.password : '';
+        const role = req.body.role;
+
+        if (fullName.length < 2) {
+            return res.status(400).json({ message: "Full name is required." });
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ message: "A valid email address is required." });
+        }
+        if (password.length < 6) {
+            return res.status(400).json({ message: "Password must be at least 6 characters." });
+        }
+        if (!ALLOWED_ROLES.includes(role)) {
+            return res.status(400).json({ message: "Role must be Student or Teacher." });
+        }
+
+        const exists = await User.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, 'i') });
         if (exists) return res.status(400).json({ message: "Account already exists!" });
 
         const hashedPassword = await bcrypt.hash(password, 10);
@@ -115,31 +295,43 @@ app.post('/api/auth/register', async (req, res) => {
 
         return res.status(201).json({ message: "Registration absolute success!" });
     } catch (err) {
+        if (err?.code === 11000) {
+            return res.status(400).json({ message: "Account already exists!" });
+        }
         return res.status(500).json({ message: "Server fault during registration." });
     }
 });
 
 app.post('/api/auth/login', async (req, res) => {
     try {
-        const { email, password, role } = req.body;
-        const user = await User.findOne({ email, role });
+        const email = normalizeEmail(req.body.email);
+        const password = typeof req.body.password === 'string' ? req.body.password : '';
+        const role = req.body.role;
+
+        if (!email || !password) {
+            return res.status(400).json({ message: "Email and password are required." });
+        }
+
+        const lookup = { email: new RegExp(`^${escapeRegex(email)}$`, 'i') };
+        if (role) lookup.role = role;
+        const user = await User.findOne(lookup);
 
         if (!user) return res.status(404).json({ message: "Account entirely not found." });
 
         const isMatch = await bcrypt.compare(password, user.password);
         if (!isMatch) return res.status(400).json({ message: "Invalid credentials." });
 
-        const token = jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET || 'secretkey', { expiresIn: '1d' });
+        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '1d' });
 
-        return res.status(200).json({ 
-            message: "Login actively verified!", 
+        return res.status(200).json({
+            message: "Login actively verified!",
             token,
-            user: { 
-                id: user._id, 
-                fullName: user.fullName, 
-                email: user.email, 
-                role: user.role 
-            } 
+            user: {
+                id: user._id,
+                fullName: user.fullName,
+                email: user.email,
+                role: user.role
+            }
         });
     } catch (err) {
         return res.status(500).json({ message: "Server error at login phase." });
@@ -150,22 +342,51 @@ app.post('/api/auth/login', async (req, res) => {
 const authenticateToken = (req, res, next) => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
-    
+
     if (!token) return res.status(401).json({ message: "Access token required" });
-    
-    jwt.verify(token, process.env.JWT_SECRET || 'secretkey', (err, user) => {
+
+    jwt.verify(token, JWT_SECRET, (err, user) => {
         if (err) return res.status(403).json({ message: "Invalid or expired token" });
         req.user = user;
         next();
     });
 };
 
+const optionalAuth = (req, res, next) => {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (!token) return next();
+    jwt.verify(token, JWT_SECRET, (err, user) => {
+        if (!err && user) req.user = user;
+        next();
+    });
+};
+
+const requireRole = (...roles) => (req, res, next) => {
+    if (!req.user) return res.status(401).json({ message: "Access token required" });
+    if (!roles.includes(req.user.role)) {
+        return res.status(403).json({ message: `Only ${roles.join(' or ')} accounts can perform this action.` });
+    }
+    return next();
+};
+
+const getRequestUser = async (req, res) => {
+    const user = await User.findById(req.user.id);
+    if (!user) {
+        res.status(404).json({ message: "User not found" });
+        return null;
+    }
+    return user;
+};
+
 app.get('/api/users/profile', authenticateToken, async (req, res) => {
     try {
         const user = await User.findById(req.user.id);
         if (!user) return res.status(404).json({ message: "User not found" });
-        
+
         return res.status(200).json({
+            id: user._id,
+            _id: user._id,
             fullName: user.fullName,
             email: user.email,
             role: user.role,
@@ -198,7 +419,7 @@ app.post('/api/classes/create', authenticateToken, async (req, res) => {
         if (req.user.role !== 'Teacher') {
             return res.status(403).json({ message: "Only teachers can create classes." });
         }
-        const { courseName } = req.body;
+        const courseName = cleanText(req.body.courseName, 150);
         if (!courseName) {
             return res.status(400).json({ message: "Course name is required." });
         }
@@ -221,18 +442,18 @@ app.post('/api/classes/join', authenticateToken, async (req, res) => {
         if (!user) {
             return res.status(404).json({ message: "User not found." });
         }
-        
+
         const role = user.role || req.user.role;
         if (!role || role.toLowerCase() !== 'student') {
             return res.status(403).json({ message: "Only students can join classes." });
         }
 
-        const { joinCode } = req.body;
+        const joinCode = cleanText(req.body.joinCode, 10);
         if (!joinCode) {
             return res.status(400).json({ message: "Join code is required." });
         }
 
-        const targetClass = await Class.findOne({ joinCode: joinCode.toUpperCase().trim() });
+        const targetClass = await Class.findOne({ joinCode: joinCode.toUpperCase() });
         if (!targetClass) {
             return res.status(404).json({ message: "Class not found with the provided join code." });
         }
@@ -278,10 +499,16 @@ app.get('/api/classes/me', authenticateToken, async (req, res) => {
 
 app.get('/api/classes/:classId', authenticateToken, async (req, res) => {
     try {
+        if (!isValidObjectId(req.params.classId)) {
+            return res.status(404).json({ message: "Class not found." });
+        }
         const cls = await Class.findById(req.params.classId)
             .populate('teacherId', 'fullName name email')
-            .populate('enrolledStudents', 'name email');
+            .populate('enrolledStudents', 'name fullName email');
         if (!cls) return res.status(404).json({ message: "Class not found." });
+        if (!(await isClassMember(cls, req.user.id))) {
+            return res.status(403).json({ message: "You do not have access to this class." });
+        }
         return res.status(200).json(cls);
     } catch (err) {
         return res.status(500).json({ error: err.message });
@@ -294,13 +521,13 @@ app.post('/api/classes/:classId/remove-student', authenticateToken, async (req, 
             return res.status(403).json({ message: "Only teachers can remove students from classes." });
         }
         const { classId } = req.params;
-        const { studentId } = req.body;
+        const studentId = req.body.studentId;
 
         if (!studentId) {
             return res.status(400).json({ message: "Student ID is required." });
         }
 
-        const targetClass = await Class.findById(classId);
+        const targetClass = await findOwnedClass(classId, req.user.id);
         if (!targetClass) {
             return res.status(404).json({ message: "Class not found." });
         }
@@ -332,10 +559,29 @@ app.post('/api/classes/:classId/attendance', authenticateToken, async (req, res)
             return res.status(403).json({ message: "Only teachers can record attendance." });
         }
         const { classId } = req.params;
-        const { date, records } = req.body;
+        const date = cleanText(req.body.date, 20);
+        const records = req.body.records;
 
-        if (!date || !records || !Array.isArray(records)) {
+        if (!date || !Array.isArray(records)) {
             return res.status(400).json({ message: "Date and records array are required." });
+        }
+        if (!isValidObjectId(classId)) {
+            return res.status(404).json({ message: "Class not found." });
+        }
+
+        const cls = await findOwnedClass(classId, req.user.id);
+        if (!cls) {
+            return res.status(403).json({ message: "You can only record attendance for classes you teach." });
+        }
+
+        const invalidRecord = records.some(
+            (record) =>
+                !record ||
+                !isValidObjectId(record.studentId) ||
+                !['present', 'absent'].includes(record.status)
+        );
+        if (invalidRecord) {
+            return res.status(400).json({ message: "Each record needs a valid studentId and status." });
         }
 
         const attendance = await Attendance.findOneAndUpdate(
@@ -352,11 +598,19 @@ app.post('/api/classes/:classId/attendance', authenticateToken, async (req, res)
 app.get('/api/classes/:classId/stats', authenticateToken, async (req, res) => {
     try {
         const { classId } = req.params;
+        if (!isValidObjectId(classId)) {
+            return res.status(404).json({ message: "Class not found." });
+        }
         const cls = await Class.findById(classId);
         if (!cls) return res.status(404).json({ message: "Class not found." });
+        if (!(await isClassMember(cls, req.user.id))) {
+            return res.status(403).json({ message: "You do not have access to this class." });
+        }
 
         const attendanceDocs = await Attendance.find({ classId });
-        const assignments = await Assignment.find({ className: cls.courseName });
+        const assignments = await Assignment.find({
+            $or: [{ classId: cls._id }, { className: cls.courseName }]
+        });
         const assignmentIds = assignments.map(a => a._id);
         const submissions = await Submission.find({ assignmentId: { $in: assignmentIds } });
 
@@ -439,29 +693,125 @@ app.get('/api/classes/:classId/stats', authenticateToken, async (req, res) => {
 // 📚 RESOURCE HUB ROUTES
 // ==========================================
 
-// Get all resources
-app.get('/api/resources', async (req, res) => {
+// Get resources visible to the signed-in user (with search, filter & pagination)
+app.get('/api/resources', authenticateToken, async (req, res) => {
     try {
-        const resources = await Resource.find().sort({ createdAt: -1 });
-        res.json(resources);
+        const { filter: accessFilter } = await resourceAccessFilter(req.user.id, req.user.role);
+        const q = cleanText(req.query.q, 100);
+        const group = cleanText(req.query.group, 150);
+        const { page, limit } = parsePagination(req, 12, 50);
+
+        const conditions = [accessFilter];
+        if (group && group !== 'All') {
+            conditions.push({ classGroup: group });
+        }
+        if (q) {
+            const rx = new RegExp(escapeRegex(q), 'i');
+            conditions.push({
+                $or: [
+                    { title: rx },
+                    { description: rx },
+                    { uploadedBy: rx },
+                    { classGroup: rx }
+                ]
+            });
+        }
+        const filter = conditions.length === 1 ? conditions[0] : { $and: conditions };
+
+        const [items, total, groupFacet] = await Promise.all([
+            Resource.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+            Resource.countDocuments(filter),
+            Resource.aggregate([
+                { $match: accessFilter },
+                { $group: { _id: '$classGroup', count: { $sum: 1 } } }
+            ])
+        ]);
+
+        const groups = groupFacet
+            .map((entry) => ({ classGroup: entry._id || 'General', count: entry.count }))
+            .sort((a, b) => {
+                if (a.classGroup === 'General') return -1;
+                if (b.classGroup === 'General') return 1;
+                return a.classGroup.localeCompare(b.classGroup);
+            });
+
+        res.json({
+            items,
+            total,
+            page,
+            limit,
+            hasMore: page * limit < total,
+            groups
+        });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ✅ Get resources created by a specific user
-app.get('/api/resources/user/:userId', async (req, res) => {
+app.get('/api/resources/user/:userId', authenticateToken, async (req, res) => {
     try {
-        const userResources = await Resource.find({ userId: req.params.userId }).sort({ createdAt: -1 });
+        if (String(req.params.userId) !== String(req.user.id)) {
+            return res.status(403).json({ message: "You can only view your own resources." });
+        }
+        const userResources = await Resource.find({ createdBy: req.params.userId }).sort({ createdAt: -1 });
         res.json(userResources);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// Create resource tied to a user
-app.post('/api/resources', async (req, res) => {
+// Create resource tied to a teacher
+app.post('/api/resources', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
-        if (!req.body.userId) return res.status(400).json({ message: "Missing userId" });
-        const newResource = new Resource(req.body);
+        const teacher = await getRequestUser(req, res);
+        if (!teacher) return;
+
+        const title = cleanText(req.body.title, 200);
+        const description = cleanText(req.body.description, 2000);
+        const url = cleanText(req.body.url, 2000);
+        const classGroup = cleanText(req.body.classGroup, 150) || 'General';
+
+        if (!title || !description || !url) {
+            return res.status(400).json({ message: "Title, description, and URL are required." });
+        }
+        if (!/^https?:\/\//i.test(url)) {
+            return res.status(400).json({ message: "Resource URL must start with http:// or https://." });
+        }
+
+        const { names } = await getAccessibleClassNames(req.user.id, 'Teacher');
+        if (classGroup !== 'General' && !names.includes(classGroup)) {
+            return res.status(400).json({ message: "Resource group must be General or one of your classes." });
+        }
+
+        const newResource = new Resource({
+            title,
+            description,
+            url,
+            classGroup,
+            uploadedBy: teacher.fullName || teacher.name || 'Teacher',
+            createdBy: teacher._id
+        });
         await newResource.save();
         res.status(201).json(newResource);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.delete('/api/resources/:id', authenticateToken, requireRole('Teacher'), async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(404).json({ message: "Resource not found." });
+        }
+        const resource = await Resource.findById(req.params.id);
+        if (!resource) return res.status(404).json({ message: "Resource not found." });
+
+        const teacher = await getRequestUser(req, res);
+        if (!teacher) return;
+        const ownsResource = resource.createdBy
+            ? String(resource.createdBy) === String(req.user.id)
+            : resource.uploadedBy === (teacher.fullName || teacher.name);
+        if (!ownsResource) {
+            return res.status(403).json({ message: "You can only delete resources you shared." });
+        }
+
+        await resource.deleteOne();
+        res.json({ message: 'Resource deleted.' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -469,57 +819,163 @@ app.post('/api/resources', async (req, res) => {
 // 📝 ASSIGNMENT ROUTES
 // ==========================================
 
-// Get all assignments
-app.get('/api/assignments', async (req, res) => {
+const createAssignment = async (req, res) => {
     try {
-        const assignments = await Assignment.find().sort({ createdAt: -1 });
-        res.json(assignments);
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+        const teacher = await getRequestUser(req, res);
+        if (!teacher) return;
 
-// ✅ Get assignments created by a specific user (e.g., a teacher)
-app.get('/api/assignments/user/:userId', async (req, res) => {
-    try {
-        const userAssignments = await Assignment.find({ userId: req.params.userId }).sort({ createdAt: -1 });
-        res.json(userAssignments);
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+        const cls = await findOwnedClass(req.body.classId, req.user.id);
+        if (!cls) {
+            return res.status(403).json({ message: "You can only post assignments to classes you teach." });
+        }
 
-app.get('/api/assignments/class/:classId', authenticateToken, async (req, res) => {
-    try {
-        const assignments = await Assignment.find({ classId: req.params.classId })
-            .populate('submissions.studentId', 'fullName name email')
-            .sort({ createdAt: -1 });
-        res.json(assignments);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-app.post('/api/assignments', async (req, res) => {
-    try {
-        if (!req.body.userId) return res.status(400).json({ message: "Missing userId" });
-        const newAssignment = new Assignment(req.body);
-        await newAssignment.save();
-        res.status(201).json(newAssignment);
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+        const title = cleanText(req.body.title, 200);
+        if (!title) return res.status(400).json({ message: "Assignment title is required." });
 
-app.post('/api/assignments/create', async (req, res) => {
-    try {
-        const newAssignment = new Assignment(req.body);
+        const description = cleanText(req.body.description, 5000);
+        const dueDateResult = normalizeDueDate(req.body.dueDate);
+        if (!dueDateResult.ok) return res.status(400).json({ message: "Due date is invalid." });
+
+        const points = req.body.points === undefined ? 100 : Number(req.body.points);
+        if (!Number.isFinite(points) || points <= 0 || points > 10000) {
+            return res.status(400).json({ message: "Points must be a positive number." });
+        }
+
+        const payload = {
+            title,
+            description,
+            classId: cls._id,
+            className: cls.courseName,
+            uploadedBy: teacher.fullName || teacher.name || 'Instructor',
+            createdBy: teacher._id,
+            points
+        };
+        if (!dueDateResult.skip) payload.dueDate = dueDateResult.value;
+        if (typeof req.body.fileData === 'string' && req.body.fileData) {
+            payload.fileName = cleanText(req.body.fileName, 255);
+            payload.fileType = cleanText(req.body.fileType, 120);
+            payload.fileSize = cleanText(req.body.fileSize, 60);
+            payload.fileData = req.body.fileData;
+        }
+
+        const newAssignment = new Assignment(payload);
         await newAssignment.save();
         res.status(201).json(newAssignment);
     } catch (err) {
         console.error('Create assignment error:', err);
         res.status(500).json({ error: err.message });
     }
+};
+
+// Get assignments visible to the signed-in user
+app.get('/api/assignments', authenticateToken, async (req, res) => {
+    try {
+        const { ids, names } = await getAccessibleClassNames(req.user.id, req.user.role);
+        const accessFilter = assignmentAccessFilter(ids, names);
+        if (!accessFilter) return res.json([]);
+
+        const assignments = await Assignment.find(accessFilter).sort({ createdAt: -1 });
+        if (req.user.role === 'Student') {
+            return res.json(assignments.map((a) => sanitizeAssignmentForStudent(a, req.user.id)));
+        }
+        res.json(assignments);
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.get('/api/classes/:classId/assignments', authenticateToken, async (req, res) => {
+// ✅ Get assignments created by the signed-in teacher
+app.get('/api/assignments/user/:userId', authenticateToken, async (req, res) => {
     try {
+        if (String(req.params.userId) !== String(req.user.id)) {
+            return res.status(403).json({ message: "You can only view your own assignments." });
+        }
+        const userAssignments = await Assignment.find({ createdBy: req.user.id }).sort({ createdAt: -1 });
+        res.json(userAssignments);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.put('/api/assignments/:id', authenticateToken, requireRole('Teacher'), async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(404).json({ message: "Assignment not found." });
+        }
+        const assignment = await Assignment.findById(req.params.id);
+        if (!assignment) return res.status(404).json({ message: "Assignment not found." });
+        if (!(await assignmentBelongsToTeacher(assignment, req.user.id))) {
+            return res.status(403).json({ message: "You can only edit assignments for your classes." });
+        }
+
+        const title = cleanText(req.body.title, 200);
+        if (!title) return res.status(400).json({ message: "Assignment title is required." });
+
+        const dueDateResult = normalizeDueDate(req.body.dueDate);
+        if (!dueDateResult.ok) return res.status(400).json({ message: "Due date is invalid." });
+
+        let points = assignment.points;
+        if (req.body.points !== undefined) {
+            points = Number(req.body.points);
+            if (!Number.isFinite(points) || points <= 0 || points > 10000) {
+                return res.status(400).json({ message: "Points must be a positive number." });
+            }
+        }
+
+        assignment.title = title;
+        if (req.body.description !== undefined) {
+            assignment.description = cleanText(req.body.description, 5000);
+        }
+        if (!dueDateResult.skip) assignment.dueDate = dueDateResult.value;
+        assignment.points = points;
+
+        await assignment.save();
+        res.json(assignment);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/assignments/class/:classId', authenticateToken, async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.classId)) {
+            return res.status(404).json({ message: "Class not found." });
+        }
+        const cls = await Class.findById(req.params.classId);
+        if (!cls) return res.status(404).json({ message: "Class not found." });
+        if (!(await isClassMember(cls, req.user.id))) {
+            return res.status(403).json({ message: "You do not have access to this class." });
+        }
+
         const assignments = await Assignment.find({ classId: req.params.classId })
             .populate('submissions.studentId', 'fullName name email')
             .sort({ createdAt: -1 });
+        if (req.user.role === 'Student') {
+            return res.json(assignments.map((a) => sanitizeAssignmentForStudent(a, req.user.id)));
+        }
+        res.json(assignments);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/assignments', authenticateToken, requireRole('Teacher'), createAssignment);
+
+app.post('/api/assignments/create', authenticateToken, requireRole('Teacher'), createAssignment);
+
+app.get('/api/classes/:classId/assignments', authenticateToken, async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.classId)) {
+            return res.status(404).json({ message: "Class not found." });
+        }
+        const cls = await Class.findById(req.params.classId);
+        if (!cls) return res.status(404).json({ message: "Class not found." });
+        if (!(await isClassMember(cls, req.user.id))) {
+            return res.status(403).json({ message: "You do not have access to this class." });
+        }
+
+        const assignments = await Assignment.find({ classId: req.params.classId })
+            .populate('submissions.studentId', 'fullName name email')
+            .sort({ createdAt: -1 });
+        if (req.user.role === 'Student') {
+            return res.json(assignments.map((a) => sanitizeAssignmentForStudent(a, req.user.id)));
+        }
         res.json(assignments);
     } catch (err) {
         console.error('Fetch class assignments error:', err);
@@ -527,34 +983,46 @@ app.get('/api/classes/:classId/assignments', authenticateToken, async (req, res)
     }
 });
 
-app.post('/api/assignments/:assignmentId/submit', authenticateToken, async (req, res) => {
+app.post('/api/assignments/:assignmentId/submit', authenticateToken, requireRole('Student'), async (req, res) => {
     try {
-        const { fileUrl, fileName } = req.body;
+        if (!isValidObjectId(req.params.assignmentId)) {
+            return res.status(404).json({ message: "Assignment not found." });
+        }
+        const { fileUrl } = req.body;
+        const fileName = cleanText(req.body.fileName, 255) || 'Submission.pdf';
         const studentId = req.user.id;
 
-        if (!fileUrl) {
+        if (typeof fileUrl !== 'string' || !fileUrl) {
             return res.status(400).json({ message: "File URL/Data is required." });
+        }
+        if (fileUrl.length > 20 * 1024 * 1024) {
+            return res.status(413).json({ message: "Submission file is too large." });
         }
 
         const assignment = await Assignment.findById(req.params.assignmentId);
         if (!assignment) {
             return res.status(404).json({ message: "Assignment not found." });
         }
+        if (!(await canStudentAccessAssignment(assignment, studentId))) {
+            return res.status(403).json({ message: "You must be enrolled in this class to submit." });
+        }
 
         // Fetch student user details to get their name
         const studentUser = await User.findById(studentId);
-        const studentName = studentUser ? (studentUser.fullName || studentUser.name) : "Student";
+        if (!studentUser) return res.status(404).json({ message: "Student account not found." });
+        const studentName = studentUser.fullName || studentUser.name || "Student";
 
-        // Check if student already submitted in Assignment
         const existingIndex = assignment.submissions.findIndex(
             sub => sub.studentId.toString() === studentId.toString()
         );
 
+        const now = new Date();
         const newSubObj = {
             studentId,
             fileUrl,
-            fileName: fileName || 'Submission.pdf',
-            submittedAt: new Date()
+            fileName,
+            submittedAt: now,
+            graded: false
         };
 
         if (existingIndex > -1) {
@@ -565,14 +1033,18 @@ app.post('/api/assignments/:assignmentId/submit', authenticateToken, async (req,
 
         await assignment.save();
 
-        // Sync to Submission model (upsert)
+        // Sync to Submission model (upsert) and clear any previous grade on resubmission
         await Submission.findOneAndUpdate(
             { assignmentId: assignment._id, studentId },
             {
-                studentName,
-                fileName: fileName || 'Submission.pdf',
-                fileData: fileUrl,
-                submittedAt: new Date()
+                $set: {
+                    studentName,
+                    fileName,
+                    fileData: fileUrl,
+                    submittedAt: now,
+                    graded: false
+                },
+                $unset: { score: '', feedback: '', gradedAt: '', gradedBy: '' }
             },
             { upsert: true, new: true }
         );
@@ -581,15 +1053,27 @@ app.post('/api/assignments/:assignmentId/submit', authenticateToken, async (req,
         const updatedAssignment = await Assignment.findById(assignment._id)
             .populate('submissions.studentId', 'fullName name email');
 
-        res.status(200).json(updatedAssignment);
+        res.status(200).json(sanitizeAssignmentForStudent(updatedAssignment, studentId));
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
 });
 
-app.delete('/api/assignments/:id', async (req, res) => {
+app.delete('/api/assignments/:id', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
-        await Assignment.findByIdAndDelete(req.params.id);
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(404).json({ message: "Assignment not found." });
+        }
+        const assignment = await Assignment.findById(req.params.id);
+        if (!assignment) return res.status(404).json({ message: "Assignment not found." });
+        if (!(await assignmentBelongsToTeacher(assignment, req.user.id))) {
+            return res.status(403).json({ message: "You can only delete assignments for your classes." });
+        }
+
+        await Promise.all([
+            Assignment.findByIdAndDelete(req.params.id),
+            Submission.deleteMany({ assignmentId: req.params.id })
+        ]);
         res.json({ message: 'Assignment deleted.' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -598,34 +1082,60 @@ app.delete('/api/assignments/:id', async (req, res) => {
 // 📢 ANNOUNCEMENT ROUTES
 // ==========================================
 
-app.get('/api/announcements', async (req, res) => {
+app.get('/api/announcements', authenticateToken, async (req, res) => {
     try {
-        const announcements = await Announcement.find().sort({ createdAt: -1 });
+        const { names } = await getAccessibleClassNames(req.user.id, req.user.role);
+        if (names.length === 0) return res.json([]);
+        const announcements = await Announcement.find({ className: { $in: names } }).sort({ createdAt: -1 });
         res.json(announcements);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/announcements', async (req, res) => {
+app.post('/api/announcements', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
-        const newAnnouncement = new Announcement(req.body);
+        const teacher = await getRequestUser(req, res);
+        if (!teacher) return;
+
+        const text = cleanText(req.body.text, 2000);
+        const className = cleanText(req.body.className, 150);
+        if (!text || !className) {
+            return res.status(400).json({ message: "Announcement text and class are required." });
+        }
+        const cls = await Class.findOne({ teacherId: req.user.id, courseName: className });
+        if (!cls) {
+            return res.status(403).json({ message: "You can only announce to classes you teach." });
+        }
+
+        const newAnnouncement = new Announcement({
+            text,
+            className: cls.courseName,
+            classId: cls._id,
+            author: teacher.fullName || teacher.name || 'Instructor',
+            avatarColor: '#0284c7'
+        });
         await newAnnouncement.save();
         res.status(201).json(newAnnouncement);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/classes/:classId/announcements', authenticateToken, async (req, res) => {
+app.post('/api/classes/:classId/announcements', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
-        const { text } = req.body;
-        const cls = await Class.findById(req.params.classId);
-        if (!cls) return res.status(404).json({ message: "Class not found." });
+        const text = cleanText(req.body.text, 2000);
+        if (!text) return res.status(400).json({ message: "Announcement text is required." });
 
-        // Get user details for author
-        const user = await User.findById(req.user.id);
-        const authorName = user ? (user.fullName || user.name) : "Instructor";
+        const cls = await findOwnedClass(req.params.classId, req.user.id);
+        if (!cls) {
+            return res.status(403).json({ message: "You can only post announcements to classes you teach." });
+        }
+
+        const user = await getRequestUser(req, res);
+        if (!user) return;
+        const authorName = user.fullName || user.name || "Instructor";
 
         const newAnnouncement = new Announcement({
             text,
             className: cls.courseName,
+            classId: cls._id,
             author: authorName,
             avatarColor: '#0284c7'
         });
@@ -637,61 +1147,379 @@ app.post('/api/classes/:classId/announcements', authenticateToken, async (req, r
     }
 });
 
-app.delete('/api/announcements/:id', async (req, res) => {
+app.delete('/api/announcements/:id', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
-        await Announcement.findByIdAndDelete(req.params.id);
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(404).json({ message: "Announcement not found." });
+        }
+        const announcement = await Announcement.findById(req.params.id);
+        if (!announcement) return res.status(404).json({ message: "Announcement not found." });
+
+        let ownsAnnouncement = false;
+        if (announcement.classId && isValidObjectId(announcement.classId)) {
+            ownsAnnouncement = Boolean(await findOwnedClass(announcement.classId, req.user.id));
+        } else {
+            const cls = await Class.findOne({ teacherId: req.user.id, courseName: announcement.className });
+            ownsAnnouncement = Boolean(cls);
+        }
+        if (!ownsAnnouncement) {
+            return res.status(403).json({ message: "You can only delete announcements for your classes." });
+        }
+
+        await announcement.deleteOne();
         res.json({ message: 'Announcement deleted.' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ==========================================
-// 📤 SUBMISSION ROUTES
+// 📤 SUBMISSION & GRADING ROUTES
 // ==========================================
 
-// Get submissions for a specific assignment
-app.get('/api/submissions/:assignmentId', async (req, res) => {
+// Get submissions for a specific assignment (teachers: all, students: own only)
+app.get('/api/submissions/:assignmentId', authenticateToken, async (req, res) => {
     try {
-        const submissions = await Submission.find({ assignmentId: req.params.assignmentId }).sort({ createdAt: -1 });
+        if (!isValidObjectId(req.params.assignmentId)) {
+            return res.status(404).json({ message: "Assignment not found." });
+        }
+        const assignment = await Assignment.findById(req.params.assignmentId);
+        if (!assignment) return res.status(404).json({ message: "Assignment not found." });
+
+        const filter = { assignmentId: req.params.assignmentId };
+        if (req.user.role === 'Teacher') {
+            if (!(await assignmentBelongsToTeacher(assignment, req.user.id))) {
+                return res.status(403).json({ message: "You can only view submissions for your classes." });
+            }
+        } else {
+            if (!(await canStudentAccessAssignment(assignment, req.user.id))) {
+                return res.status(403).json({ message: "You do not have access to this assignment." });
+            }
+            filter.studentId = req.user.id;
+        }
+
+        const submissions = await Submission.find(filter).sort({ createdAt: -1 });
         res.json(submissions);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// ✅ Get submissions created by a specific student
-app.get('/api/submissions/user/:userId', async (req, res) => {
+// ✅ Get submissions created by the signed-in student
+app.get('/api/submissions/user/:userId', authenticateToken, async (req, res) => {
     try {
-        const userSubmissions = await Submission.find({ userId: req.params.userId }).sort({ createdAt: -1 });
+        if (String(req.params.userId) !== String(req.user.id)) {
+            return res.status(403).json({ message: "You can only view your own submissions." });
+        }
+        const userSubmissions = await Submission.find({ studentId: req.params.userId }).sort({ createdAt: -1 });
         res.json(userSubmissions);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// Create submission tied to a student
-app.post('/api/submissions', async (req, res) => {
+// Grade a student's submission
+app.put('/api/submissions/:assignmentId/students/:studentId/grade', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
-        if (!req.body.userId) return res.status(400).json({ message: "Missing userId" });
-        const newSubmission = new Submission(req.body);
-        await newSubmission.save();
-
-        // Sync to Assignment
-        const assignment = await Assignment.findById(req.body.assignmentId);
-        if (assignment && req.body.studentId) {
-            const existingIndex = assignment.submissions.findIndex(
-                sub => sub.studentId.toString() === req.body.studentId.toString()
-            );
-            const subData = {
-                studentId: req.body.studentId,
-                fileUrl: req.body.fileData,
-                fileName: req.body.fileName,
-                submittedAt: newSubmission.submittedAt || new Date()
-            };
-            if (existingIndex > -1) {
-                assignment.submissions[existingIndex] = subData;
-            } else {
-                assignment.submissions.push(subData);
-            }
-            await assignment.save();
+        const { assignmentId, studentId } = req.params;
+        if (!isValidObjectId(assignmentId) || !isValidObjectId(studentId)) {
+            return res.status(404).json({ message: "Submission not found." });
+        }
+        const assignment = await Assignment.findById(assignmentId);
+        if (!assignment) return res.status(404).json({ message: "Assignment not found." });
+        if (!(await assignmentBelongsToTeacher(assignment, req.user.id))) {
+            return res.status(403).json({ message: "You can only grade submissions for your classes." });
         }
 
+        const maxPoints = assignment.points || 100;
+        const score = Number(req.body.score);
+        if (req.body.score === '' || req.body.score === undefined || req.body.score === null || !Number.isFinite(score)) {
+            return res.status(400).json({ message: "A numeric score is required." });
+        }
+        if (score < 0 || score > maxPoints) {
+            return res.status(400).json({ message: `Score must be between 0 and ${maxPoints}.` });
+        }
+        const feedback = cleanText(req.body.feedback, 2000);
+
+        const index = assignment.submissions.findIndex(
+            (sub) => String(sub.studentId) === String(studentId)
+        );
+        if (index === -1) {
+            return res.status(404).json({ message: "No submission found for this student." });
+        }
+
+        const sub = assignment.submissions[index];
+        const gradedAt = new Date();
+        sub.score = score;
+        sub.feedback = feedback;
+        sub.graded = true;
+        sub.gradedAt = gradedAt;
+        await assignment.save();
+
+        const student = await User.findById(studentId);
+        const studentName = student ? (student.fullName || student.name || 'Student') : 'Student';
+
+        await Submission.findOneAndUpdate(
+            { assignmentId: assignment._id, studentId },
+            {
+                $set: {
+                    studentName,
+                    fileName: sub.fileName || 'Submission',
+                    fileData: sub.fileUrl,
+                    score,
+                    feedback,
+                    graded: true,
+                    gradedAt,
+                    gradedBy: req.user.id
+                }
+            },
+            { upsert: true, new: true }
+        );
+
+        res.json({
+            assignmentId: assignment._id,
+            studentId,
+            score,
+            feedback,
+            graded: true,
+            gradedAt,
+            points: maxPoints
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Student gradebook: tasks, scores, feedback & averages across enrolled classes
+app.get('/api/students/me/grades', authenticateToken, requireRole('Student'), async (req, res) => {
+    try {
+        const studentId = String(req.user.id);
+        const classes = await Class.find({ enrolledStudents: req.user.id }).sort({ createdAt: 1 });
+        const classIds = classes.map((cls) => cls._id);
+        const classNames = classes.map((cls) => cls.courseName);
+        const accessFilter = assignmentAccessFilter(classIds, classNames);
+
+        if (!accessFilter) {
+            return res.json({
+                classes: [],
+                summary: { average: null, graded: 0, submitted: 0, totalAssignments: 0, totalEarned: 0, totalPossible: 0 }
+            });
+        }
+
+        const assignments = await Assignment.find(accessFilter).sort({ createdAt: -1 });
+        const assignmentIds = assignments.map((a) => a._id);
+        const submissions = await Submission.find({
+            assignmentId: { $in: assignmentIds },
+            studentId: req.user.id
+        });
+        const subMap = new Map(submissions.map((s) => [String(s.assignmentId), s]));
+
+        const classGroups = classes.map((cls) => {
+            const classAssignments = assignments.filter(
+                (a) =>
+                    (a.classId && String(a.classId) === String(cls._id)) ||
+                    (!a.classId && a.className === cls.courseName)
+            );
+
+            const tasks = classAssignments.map((a) => {
+                let sub = subMap.get(String(a._id));
+                if (!sub) {
+                    const embedded = (a.submissions || []).find(
+                        (entry) => String(entry.studentId) === studentId
+                    );
+                    if (embedded) {
+                        sub = {
+                            fileName: embedded.fileName,
+                            submittedAt: embedded.submittedAt,
+                            score: embedded.score,
+                            feedback: embedded.feedback,
+                            graded: embedded.graded
+                        };
+                    }
+                }
+                const points = a.points || 100;
+                const hasScore = sub && sub.score !== undefined && sub.score !== null;
+                const graded = Boolean(sub && (sub.graded || hasScore));
+                const score = graded && hasScore ? sub.score : null;
+
+                return {
+                    assignmentId: a._id,
+                    title: a.title,
+                    className: a.className,
+                    dueDate: a.dueDate,
+                    points,
+                    submitted: Boolean(sub),
+                    fileName: sub?.fileName || null,
+                    submittedAt: sub?.submittedAt || null,
+                    graded,
+                    score,
+                    feedback: sub?.feedback || '',
+                    percentage: graded && score !== null
+                        ? Number(((score / points) * 100).toFixed(1))
+                        : null
+                };
+            });
+
+            const gradedTasks = tasks.filter((t) => t.graded && t.score !== null);
+            const totalEarned = gradedTasks.reduce((sum, t) => sum + t.score, 0);
+            const totalPossible = gradedTasks.reduce((sum, t) => sum + t.points, 0);
+
+            return {
+                classId: cls._id,
+                className: cls.courseName,
+                tasks,
+                summary: {
+                    total: tasks.length,
+                    submitted: tasks.filter((t) => t.submitted).length,
+                    graded: gradedTasks.length,
+                    average: totalPossible > 0 ? Number(((totalEarned / totalPossible) * 100).toFixed(1)) : null,
+                    totalEarned,
+                    totalPossible
+                }
+            };
+        });
+
+        const allGraded = classGroups.flatMap((group) =>
+            group.tasks.filter((t) => t.graded && t.score !== null)
+        );
+        const totalEarned = allGraded.reduce((sum, t) => sum + t.score, 0);
+        const totalPossible = allGraded.reduce((sum, t) => sum + t.points, 0);
+        const allTasks = classGroups.flatMap((group) => group.tasks);
+
+        res.json({
+            classes: classGroups,
+            summary: {
+                average: totalPossible > 0 ? Number(((totalEarned / totalPossible) * 100).toFixed(1)) : null,
+                graded: allGraded.length,
+                submitted: allTasks.filter((t) => t.submitted).length,
+                totalAssignments: allTasks.length,
+                totalEarned,
+                totalPossible
+            }
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Create submission tied to the signed-in student
+app.post('/api/submissions', authenticateToken, requireRole('Student'), async (req, res) => {
+    try {
+        const { assignmentId } = req.body;
+        if (!isValidObjectId(assignmentId)) {
+            return res.status(400).json({ message: "A valid assignmentId is required." });
+        }
+        const fileName = cleanText(req.body.fileName, 255);
+        const fileData = typeof req.body.fileData === 'string' ? req.body.fileData : '';
+        if (!fileName || !fileData) {
+            return res.status(400).json({ message: "File name and data are required." });
+        }
+
+        const assignment = await Assignment.findById(assignmentId);
+        if (!assignment) return res.status(404).json({ message: "Assignment not found." });
+        if (!(await canStudentAccessAssignment(assignment, req.user.id))) {
+            return res.status(403).json({ message: "You must be enrolled in this class to submit." });
+        }
+
+        const student = await getRequestUser(req, res);
+        if (!student) return;
+        const studentName = student.fullName || student.name || 'Student';
+
+        const newSubmission = new Submission({
+            assignmentId,
+            studentId: student._id,
+            studentName,
+            fileName,
+            fileData,
+            submittedAt: new Date()
+        });
+        await newSubmission.save();
+
+        const existingIndex = assignment.submissions.findIndex(
+            (sub) => sub.studentId.toString() === student._id.toString()
+        );
+        const subData = {
+            studentId: student._id,
+            fileUrl: fileData,
+            fileName,
+            submittedAt: newSubmission.submittedAt,
+            graded: false
+        };
+        if (existingIndex > -1) {
+            assignment.submissions[existingIndex] = subData;
+        } else {
+            assignment.submissions.push(subData);
+        }
+        await assignment.save();
+
         res.status(201).json(newSubmission);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ==========================================
+// 🔎 GLOBAL SEARCH ROUTE
+// ==========================================
+
+app.get('/api/search', authenticateToken, async (req, res) => {
+    try {
+        const q = cleanText(req.query.q, 100);
+        const empty = { classes: [], assignments: [], resources: [], announcements: [], messages: [] };
+        if (q.length < 2) return res.json(empty);
+
+        const rx = new RegExp(escapeRegex(q), 'i');
+        const { ids, names } = await getAccessibleClassNames(req.user.id, req.user.role);
+
+        const classQuery = req.user.role === 'Teacher'
+            ? { teacherId: req.user.id }
+            : { _id: { $in: ids } };
+        const classConditions = [classQuery];
+        if (req.user.role === 'Student' && ids.length === 0) {
+            classConditions.push({ _id: { $in: [] } });
+        }
+        classConditions.push({ $or: [{ courseName: rx }, { joinCode: rx }] });
+
+        const assignmentFilter = assignmentAccessFilter(ids, names);
+        const resourceAccess = await resourceAccessFilter(req.user.id, req.user.role);
+        const sessionTitles = await Session.distinct('title');
+        const messageRooms = ['global-stream', 'General', ...sessionTitles];
+
+        const [classes, assignments, resources, announcements, messages] = await Promise.all([
+            Class.find({ $and: classConditions }).limit(5),
+            assignmentFilter
+                ? Assignment.find({
+                    $and: [assignmentFilter, { $or: [{ title: rx }, { description: rx }, { className: rx }] }]
+                }).limit(5)
+                : [],
+            Resource.find({
+                $and: [resourceAccess.filter, { $or: [{ title: rx }, { description: rx }, { uploadedBy: rx }] }]
+            }).limit(5),
+            names.length > 0
+                ? Announcement.find({
+                    $and: [{ className: { $in: names } }, { $or: [{ text: rx }, { author: rx }] }]
+                }).limit(5)
+                : [],
+            Message.find({ roomId: { $in: messageRooms }, text: rx }).sort({ createdAt: -1 }).limit(5)
+        ]);
+
+        res.json({
+            classes: classes.map((cls) => ({
+                _id: cls._id,
+                courseName: cls.courseName,
+                joinCode: cls.joinCode
+            })),
+            assignments: assignments.map((a) => ({
+                _id: a._id,
+                title: a.title,
+                className: a.className,
+                dueDate: a.dueDate
+            })),
+            resources: resources.map((r) => ({
+                _id: r._id,
+                title: r.title,
+                classGroup: r.classGroup
+            })),
+            announcements: announcements.map((a) => ({
+                _id: a._id,
+                text: a.text,
+                className: a.className
+            })),
+            messages: messages.map((m) => ({
+                _id: m._id,
+                sender: m.sender,
+                text: m.text,
+                roomId: m.roomId
+            }))
+        });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -699,62 +1527,130 @@ app.post('/api/submissions', async (req, res) => {
 // 📅 SESSIONS & MEETINGS ROUTES
 // ==========================================
 
-app.get('/api/sessions', async (req, res) => {
+app.get('/api/sessions', authenticateToken, async (req, res) => {
     try {
         const sessions = await Session.find().sort({ createdAt: -1 });
         res.json(sessions);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/sessions', async (req, res) => {
+app.post('/api/sessions', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
         const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-        let sessionTitle = req.body.title;
-        if (req.body.isTempChat) {
-            sessionTitle = `${sessionTitle} [OTP: ${otpCode}]`;
+        const now = new Date();
+        const defaultDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const defaultTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const baseTitle = cleanText(req.body.title, 120);
+        const date = cleanText(req.body.date, 40) || defaultDate;
+        const time = cleanText(req.body.time, 40) || defaultTime;
+        const link = cleanText(req.body.link, 2000) || generateJitsiLink();
+        const classGroup = cleanText(req.body.classGroup, 150) || 'General';
+        const isTempChat = Boolean(req.body.isTempChat);
+
+        if (!baseTitle) {
+            return res.status(400).json({ message: "A meeting title is required." });
         }
-        const newSession = new Session({ ...req.body, title: sessionTitle, otp: otpCode });
+
+        const sessionTitle = isTempChat ? `${baseTitle} [OTP: ${otpCode}]` : baseTitle;
+        const newSession = new Session({
+            title: sessionTitle,
+            classGroup,
+            date,
+            time,
+            link,
+            isTempChat,
+            otp: otpCode,
+            createdBy: req.user.id
+        });
         await newSession.save();
         res.status(201).json(newSession);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+app.put('/api/sessions/:id', authenticateToken, requireRole('Teacher'), async (req, res) => {
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(404).json({ message: "Session not found." });
+        }
+        const session = await Session.findById(req.params.id);
+        if (!session) return res.status(404).json({ message: "Session not found." });
+        if (!canManageSession(session, req.user.id)) {
+            return res.status(403).json({ message: "You can only edit sessions you created." });
+        }
+
+        const baseTitle = cleanText(req.body.title, 120);
+        const date = cleanText(req.body.date, 40) || session.date;
+        const time = cleanText(req.body.time, 40) || session.time;
+        const link = cleanText(req.body.link, 2000) || session.link || generateJitsiLink();
+        const classGroup = cleanText(req.body.classGroup, 150) || session.classGroup || 'General';
+
+        if (!baseTitle) {
+            return res.status(400).json({ message: "A meeting title is required." });
+        }
+
+        session.title = session.isTempChat ? `${baseTitle} [OTP: ${session.otp}]` : baseTitle;
+        session.date = date;
+        session.time = time;
+        session.link = link;
+        session.classGroup = classGroup;
+        await session.save();
+        res.json(session);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.get('/api/sessions/join/:otp', async (req, res) => {
     try {
-        const session = await Session.findOne({ otp: req.params.otp });
+        const otp = cleanText(req.params.otp, 12);
+        if (!/^\d{6}$/.test(otp)) {
+            return res.status(404).json({ message: "Invalid or officially expired Session OTP code." });
+        }
+        const session = await Session.findOne({ otp });
         if (!session) return res.status(404).json({ message: "Invalid or officially expired Session OTP code." });
-        res.json(session);
+        res.json({
+            title: session.title,
+            isTempChat: session.isTempChat,
+            link: session.isTempChat ? '' : session.link
+        });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/sessions/status/:roomId', async (req, res) => {
     try {
-        const session = await Session.findOne({ title: req.params.roomId });
-        res.json({ active: !!session });
+        const session = await Session.findOne({ title: req.params.roomId }).select('_id');
+        res.json({ active: Boolean(session) });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/sessions/:id', async (req, res) => {
+app.delete('/api/sessions/:id', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
-        const session = await Session.findById(req.params.id);
-        if (session) {
-            await Message.deleteMany({ roomId: session.title });
-            if (roomPresence[session.title]) delete roomPresence[session.title];
-            await Session.findByIdAndDelete(req.params.id);
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(404).json({ message: "Session not found." });
         }
+        const session = await Session.findById(req.params.id);
+        if (!session) return res.status(404).json({ message: "Session not found." });
+        if (!canManageSession(session, req.user.id)) {
+            return res.status(403).json({ message: "You can only delete sessions you created." });
+        }
+
+        await Message.deleteMany({ roomId: session.title });
+        if (roomPresence[session.title]) delete roomPresence[session.title];
+        await Session.findByIdAndDelete(req.params.id);
         res.json({ message: 'Session and associated temporary chat strictly wiped.' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/sessions/by-title/:title', async (req, res) => {
+app.delete('/api/sessions/by-title/:title', authenticateToken, requireRole('Teacher'), async (req, res) => {
     try {
         const title = decodeURIComponent(req.params.title);
         const session = await Session.findOne({ title });
-        if (session) {
-            await Message.deleteMany({ roomId: title });
-            if (roomPresence[title]) delete roomPresence[title];
-            await Session.findByIdAndDelete(session._id);
+        if (!session) return res.status(404).json({ message: "Session not found." });
+        if (!canManageSession(session, req.user.id)) {
+            return res.status(403).json({ message: "You can only terminate sessions you created." });
         }
+
+        await Message.deleteMany({ roomId: title });
+        if (roomPresence[title]) delete roomPresence[title];
+        await Session.findByIdAndDelete(session._id);
         res.json({ message: 'Session terminated and all data wiped.' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -763,42 +1659,90 @@ app.delete('/api/sessions/by-title/:title', async (req, res) => {
 // 💬 CHAT MESSAGING ROUTES
 // ==========================================
 
-const roomPresence = {};
-
-app.get('/api/messages/:roomId', async (req, res) => {
+app.get('/api/messages/:roomId', optionalAuth, async (req, res) => {
     try {
         const roomId = req.params.roomId;
-        const { sender, isTyping, isHost } = req.query;
+        const authorization = await authorizeMessageRoom(roomId, req);
+        if (!authorization.allowed) {
+            return res.status(authorization.status).json({ message: authorization.message });
+        }
 
-        if (sender) {
+        let sessionUser = null;
+        if (req.user) {
+            sessionUser = await User.findById(req.user.id).select('fullName name role');
+        }
+        const senderKey = sessionUser ? displayNameFor(sessionUser) : cleanText(req.query.sender, 60);
+        const isTyping = req.query.isTyping === 'true';
+
+        if (senderKey) {
             if (!roomPresence[roomId]) roomPresence[roomId] = {};
-            roomPresence[roomId][sender] = {
+            roomPresence[roomId][senderKey] = {
                 lastSeen: Date.now(),
-                isTyping: isTyping === 'true',
-                isHost: isHost === 'true'
+                isTyping,
+                isHost: sessionUser ? sessionUser.role === 'Teacher' : false
             };
         }
+        prunePresence(roomId);
 
-        if (roomPresence[roomId]) {
-            const now = Date.now();
-            for (const key in roomPresence[roomId]) {
-                if (now - roomPresence[roomId][key].lastSeen > 6000) {
-                    delete roomPresence[roomId][key];
-                }
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 100);
+        const before = req.query.before;
+        const filter = { roomId };
+        if (before) {
+            if (!isValidObjectId(before)) {
+                return res.status(400).json({ message: "Invalid message cursor." });
             }
+            filter._id = { $lt: before };
         }
 
-        const messages = await Message.find({ roomId }).sort({ createdAt: 1 });
+        const docs = await Message.find(filter).sort({ _id: -1 }).limit(limit + 1);
+        const hasMore = docs.length > limit;
+        const messages = docs.slice(0, limit).reverse();
+
         res.json({
             messages,
-            members: roomPresence[roomId] || {}
+            members: roomPresence[roomId] || {},
+            hasMore
         });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/messages', async (req, res) => {
+app.post('/api/messages', optionalAuth, async (req, res) => {
     try {
-        const newMessage = new Message(req.body);
+        const roomId = cleanText(req.body.roomId, 200);
+        const text = cleanText(req.body.text, 5000);
+        if (!roomId) return res.status(400).json({ message: "Room is required." });
+        if (!text) return res.status(400).json({ message: "Message text is required." });
+
+        const authorization = await authorizeMessageRoom(roomId, req);
+        if (!authorization.allowed) {
+            return res.status(authorization.status).json({ message: authorization.message });
+        }
+
+        let sender;
+        if (req.user) {
+            const sessionUser = await User.findById(req.user.id).select('fullName name role');
+            if (!sessionUser) return res.status(404).json({ message: "User not found." });
+            sender = displayNameFor(sessionUser);
+        } else {
+            sender = cleanText(req.body.sender, 60);
+            if (!sender) return res.status(400).json({ message: "Sender name is required." });
+        }
+
+        const fileData = typeof req.body.fileData === 'string' ? req.body.fileData : undefined;
+        if (fileData && fileData.length > 20 * 1024 * 1024) {
+            return res.status(413).json({ message: "Attachment is too large." });
+        }
+
+        const newMessage = new Message({
+            roomId,
+            sender,
+            text,
+            time: cleanText(req.body.time, 40) || new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+            file: cleanText(req.body.file, 255) || undefined,
+            fileSize: cleanText(req.body.fileSize, 60) || undefined,
+            fileData,
+            isSystem: false
+        });
         await newMessage.save();
         res.status(201).json(newMessage);
     } catch (err) { res.status(500).json({ error: err.message }); }

@@ -1,30 +1,55 @@
-import React, { useState, useContext, useRef, useEffect } from 'react';
-import { API_BASE_URL } from '../../config/api';
-import { motion } from 'framer-motion';
-import axios from 'axios';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { UploadCloud, Image as ImageIcon, FileText, X } from 'lucide-react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import {
+  ClipboardList,
+  FileText,
+  Image as ImageIcon,
+  Plus,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import { apiFetch } from '../../config/api';
 import { AppContext } from '../../context/AppContext';
-import AssignmentCard from '../AssignmentCard'; // Keep your original path
+import { staggerContainer } from '../../lib/motion';
+import AssignmentCard from '../AssignmentCard';
+import Alert from '../ui/Alert';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import { Field, Input, Select, Textarea } from '../ui/Field';
+import IconButton from '../ui/IconButton';
+import PageHeader from '../ui/PageHeader';
+
+const EMPTY_FORM = { title: '', description: '', dueDate: '', lab: '', classId: '' };
+
+const formatFileSize = (bytes) => {
+  if (!bytes && bytes !== 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
 
 const AssignmentsView = ({ profileData }) => {
   const { currentUser, assignments, setAssignments } = useContext(AppContext);
   const [teacherClasses, setTeacherClasses] = useState([]);
-  const [newAssignment, setNewAssignment] = useState({ id: null, title: '', description: '', dueDate: '', lab: '', classId: '' });
+  const [newAssignment, setNewAssignment] = useState(EMPTY_FORM);
   const [isDragging, setIsDragging] = useState(false);
-  const [attachedFiles, setAttachedFiles] = useState([]);
+  const [attachedFile, setAttachedFile] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const fileInputRef = useRef(null);
 
   useEffect(() => {
     const fetchAssignments = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/assignments`);
+        const res = await apiFetch('/api/assignments');
         if (res.ok) {
           const data = await res.json();
           setAssignments(data);
         }
-      } catch (e) {
-        console.error('Failed to fetch assignments', e);
+      } catch (err) {
+        console.error('Failed to fetch assignments:', err);
       }
     };
     fetchAssignments();
@@ -33,185 +58,320 @@ const AssignmentsView = ({ profileData }) => {
   useEffect(() => {
     const fetchClasses = async () => {
       try {
-        const token = localStorage.getItem('token');
-        const res = await fetch(`${API_BASE_URL}/api/classes/me`, {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
+      const res = await apiFetch('/api/classes/me');
         if (res.ok) {
           const data = await res.json();
           setTeacherClasses(data);
           if (data.length > 0) {
-            setNewAssignment(prev => ({
+            setNewAssignment((prev) => ({
               ...prev,
               lab: prev.lab || data[0].courseName,
-              classId: prev.classId || data[0]._id
+              classId: prev.classId || data[0]._id,
             }));
           }
         }
-      } catch (e) {
-        console.error('Failed to fetch teacher classes', e);
+      } catch (err) {
+        console.error('Failed to fetch teacher classes:', err);
       }
     };
     fetchClasses();
   }, []);
 
-  const handleEdit = (assignment) => {
-    setNewAssignment({
-      id: assignment._id || assignment.id,
-      title: assignment.title || '',
-      description: assignment.description || '',
-      dueDate: assignment.dueDate ? new Date(assignment.dueDate).toISOString().split('T')[0] : '',
-      lab: assignment.className || assignment.lab || '',
-      classId: assignment.classId || ''
+  const chooseFile = (file) => {
+    if (!file) return;
+    setAttachedFile({
+      raw: file,
+      name: file.name,
+      size: formatFileSize(file.size),
+      type: file.type || '',
     });
   };
 
-  const handleSaveAssignment = async (e) => {
-    e.preventDefault();
-    if (!newAssignment.title) return;
-    
-    let fileToUpload = { name: 'Materials.pdf', type: 'PDF Document', size: '0 MB', data: 'No Data' };
-    
-    if (attachedFiles.length > 0) {
-      const file = attachedFiles[0].raw;
-      const reader = new FileReader();
-      
-      const uploadPromise = new Promise((resolve) => {
-        reader.onloadend = () => {
-          fileToUpload = {
-            name: file.name,
-            type: file.type.includes('pdf') ? 'PDF Document' : file.name.endsWith('.docx') ? 'Word Document' : 'Document',
-            size: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
-            data: reader.result
-          };
-          resolve();
-        };
-        reader.readAsDataURL(file);
-      });
-      await uploadPromise;
-    }
+  const onDrop = (event) => {
+    event.preventDefault();
+    setIsDragging(false);
+    chooseFile(event.dataTransfer.files?.[0]);
+  };
 
-    const payload = {
-      title: newAssignment.title,
-      className: newAssignment.lab,
-      classId: newAssignment.classId,
-      description: newAssignment.description,
-      dueDate: newAssignment.dueDate,
-      fileName: fileToUpload.name,
-      fileType: fileToUpload.type,
-      fileSize: fileToUpload.size,
-      fileData: fileToUpload.data,
-      uploadedBy: currentUser?.fullName || profileData?.fullName || 'Teacher',
-      userId: currentUser?.id || undefined
-    };
+  const onFileSelect = (event) => {
+    chooseFile(event.target.files?.[0]);
+    event.target.value = '';
+  };
+
+  const handleSaveAssignment = async (event) => {
+    event.preventDefault();
+    if (!newAssignment.title.trim() || !newAssignment.classId) return;
+
+    setIsSaving(true);
+    setFormError('');
 
     try {
-      const res = await axios.post(`${API_BASE_URL}/api/assignments/create`, payload);
-      if (res.status === 200 || res.status === 201) {
-        const saved = res.data;
-        setAssignments([saved, ...assignments]);
-        setNewAssignment({
-          id: null,
-          title: '',
-          description: '',
-          dueDate: '',
-          lab: teacherClasses[0]?.courseName || '',
-          classId: teacherClasses[0]?._id || ''
+      let fileToUpload = null;
+      if (attachedFile?.raw) {
+        const reader = new FileReader();
+        await new Promise((resolve, reject) => {
+          reader.onloadend = () => {
+            fileToUpload = {
+              name: attachedFile.raw.name,
+              type: attachedFile.raw.type.includes('pdf')
+                ? 'PDF Document'
+                : attachedFile.raw.name.endsWith('.docx')
+                  ? 'Word Document'
+                  : 'Document',
+              size: `${(attachedFile.raw.size / (1024 * 1024)).toFixed(2)} MB`,
+              data: reader.result,
+            };
+            resolve();
+          };
+          reader.onerror = () => reject(new Error('Could not read the selected file.'));
+          reader.readAsDataURL(attachedFile.raw);
         });
-        setAttachedFiles([]);
       }
-    } catch (err) {
-      console.log('Save failed error debug:', err);
-    }
-  };
 
-  const onDrop = (e) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const newFiles = Array.from(e.dataTransfer.files).map(file => ({ name: file.name, size: (file.size / 1024 / 1024).toFixed(2) + ' MB', type: file.type }));
-      setAttachedFiles([...attachedFiles, ...newFiles]);
+      const payload = {
+        title: newAssignment.title.trim(),
+        className: newAssignment.lab,
+        classId: newAssignment.classId,
+        description: newAssignment.description.trim(),
+        dueDate: newAssignment.dueDate,
+        uploadedBy: currentUser?.fullName || profileData?.fullName || 'Teacher',
+        userId: currentUser?.id || currentUser?._id || undefined,
+        ...(fileToUpload
+          ? {
+              fileName: fileToUpload.name,
+              fileType: fileToUpload.type,
+              fileSize: fileToUpload.size,
+              fileData: fileToUpload.data,
+            }
+          : {}),
+      };
+
+      const res = await apiFetch('/api/assignments/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || errData.error || 'Failed to post assignment.');
+      }
+
+      const saved = await res.json();
+      setAssignments((prev) => [saved, ...prev.filter((item) => (item._id || item.id) !== saved._id)]);
+      setNewAssignment({
+        ...EMPTY_FORM,
+        lab: teacherClasses[0]?.courseName || '',
+        classId: teacherClasses[0]?._id || '',
+      });
+      setAttachedFile(null);
+    } catch (err) {
+      console.error('Save failed:', err);
+      setFormError(err.message || 'Failed to post assignment. Please try again.');
+    } finally {
+      setIsSaving(false);
     }
   };
-  
-  const onFileSelect = (e) => {
-    if (e.target.files && e.target.files.length > 0) {
-      const newFiles = Array.from(e.target.files).map(file => ({ 
-        name: file.name, 
-        size: (file.size / 1024 / 1024).toFixed(2) + ' MB', 
-        type: file.type,
-        raw: file
-      }));
-      setAttachedFiles([...attachedFiles, ...newFiles]);
-    }
-  };
-  const removeFile = (index) => setAttachedFiles(attachedFiles.filter((_, i) => i !== index));
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show" className="responsive-grid-split">
-      <PopCard style={{ height: 'fit-content' }}>
-        <h2 style={{ marginBottom: '1.5rem' }}>{newAssignment.id ? 'Edit Assignment' : 'Post Assignment'}</h2>
-        <form onSubmit={handleSaveAssignment} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <input type="text" placeholder="Title" value={newAssignment.title} onChange={e => setNewAssignment({...newAssignment, title: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)' }} required />
-          <textarea placeholder="Description" value={newAssignment.description} onChange={e => setNewAssignment({...newAssignment, description: e.target.value})} style={{ padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)' }} rows="3" required />
-          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-            <select 
-              value={newAssignment.classId} 
-              onChange={e => {
-                const selectedClass = teacherClasses.find(c => c._id === e.target.value);
-                setNewAssignment({
-                  ...newAssignment,
-                  classId: e.target.value,
-                  lab: selectedClass ? selectedClass.courseName : ''
-                });
-              }}
-              style={{ flex: 1, padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '0.9rem' }} 
-              required
-            >
-              <option value="" disabled>Select Class/Course</option>
-              {teacherClasses.map(c => (
-                <option key={c._id} value={c._id}>{c.courseName}</option>
-              ))}
-            </select>
-            <input type="date" value={newAssignment.dueDate} onChange={e => setNewAssignment({...newAssignment, dueDate: e.target.value})} style={{ flex: 1, padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)' }} required />
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Coursework"
+        title="Assignments"
+        subtitle="Post coursework, attach reference materials, and review student submissions."
+      />
+
+      <div className="workspace-grid">
+        <Card className="panel-card">
+          <div className="panel-card__head">
+            <h2>Post an assignment</h2>
+            <p>Share instructions and an optional material file with your class.</p>
           </div>
-          
-          <div style={{ marginTop: '0.5rem' }}>
-            <p style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.5rem' }}>Attach Materials</p>
-            <div 
-              onDragOver={e => { e.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={onDrop} onClick={() => fileInputRef.current.click()}
-              style={{ border: `2px dashed ${isDragging ? '#0284c7' : 'var(--border)'}`, background: isDragging ? '#e0f2fe' : 'var(--bg-main)', borderRadius: '12px', padding: '2rem 1rem', textAlign: 'center', cursor: 'pointer', transition: 'all 0.2s', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' }}
-            >
-              <UploadCloud size={32} color={isDragging ? '#0284c7' : 'var(--text-muted)'} />
-              <p style={{ fontSize: '0.9rem', fontWeight: 600, color: isDragging ? '#0284c7' : 'var(--text-main)' }}>Drag & drop files here, or click to browse</p>
-              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Supported: PDF, DOCX, JPG, PNG</p>
-              <input type="file" multiple ref={fileInputRef} onChange={onFileSelect} style={{ display: 'none' }} accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" />
+
+          <form className="form-stack" onSubmit={handleSaveAssignment}>
+            <Field label="Title" htmlFor="assignment-title">
+              <Input
+                id="assignment-title"
+                type="text"
+                placeholder="e.g. Cellular Respiration Worksheet"
+                value={newAssignment.title}
+                onChange={(event) =>
+                  setNewAssignment((prev) => ({ ...prev, title: event.target.value }))
+                }
+                required
+              />
+            </Field>
+
+            <Field label="Description" htmlFor="assignment-description">
+              <Textarea
+                id="assignment-description"
+                placeholder="Instructions and expectations for students..."
+                value={newAssignment.description}
+                onChange={(event) =>
+                  setNewAssignment((prev) => ({ ...prev, description: event.target.value }))
+                }
+                rows={3}
+                required
+              />
+            </Field>
+
+            <div className="form-row">
+              <Field label="Class" htmlFor="assignment-class">
+                <Select
+                  id="assignment-class"
+                  value={newAssignment.classId}
+                  onChange={(event) => {
+                    const selectedClass = teacherClasses.find((cls) => cls._id === event.target.value);
+                    setNewAssignment((prev) => ({
+                      ...prev,
+                      classId: event.target.value,
+                      lab: selectedClass ? selectedClass.courseName : '',
+                    }));
+                  }}
+                  required
+                >
+                  <option value="" disabled>
+                    Select class
+                  </option>
+                  {teacherClasses.map((cls) => (
+                    <option key={cls._id} value={cls._id}>
+                      {cls.courseName}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+              <Field label="Due date" htmlFor="assignment-due-date">
+                <Input
+                  id="assignment-due-date"
+                  type="date"
+                  value={newAssignment.dueDate}
+                  onChange={(event) =>
+                    setNewAssignment((prev) => ({ ...prev, dueDate: event.target.value }))
+                  }
+                  required
+                />
+              </Field>
             </div>
 
-            {attachedFiles.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '1rem' }}>
-                {attachedFiles.map((file, idx) => (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 1rem', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      {file.type.includes('image') ? <ImageIcon size={16} color="#10b981"/> : <FileText size={16} color="#2563eb"/>}
-                      <div><p style={{ fontSize: '0.85rem', fontWeight: 600, maxWidth: '150px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.name}</p></div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}><span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{file.size}</span><button type="button" onClick={(e) => { e.stopPropagation(); removeFile(idx); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center' }}><X size={16}/></button></div>
-                  </div>
-                ))}
+            {!newAssignment.classId && (
+              <Alert tone="warning">
+                Create a class first from My Classes so students can receive this assignment.
+              </Alert>
+            )}
+
+            <Field label="Attach materials" htmlFor="assignment-file" optional>
+              <input
+                id="assignment-file"
+                ref={fileInputRef}
+                type="file"
+                className="sr-only"
+                accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                onChange={onFileSelect}
+              />
+              <div
+                className={`upload-dropzone${isDragging ? ' is-dragging' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={onDrop}
+              >
+                <UploadCloud size={24} />
+                <span className="upload-dropzone__title">
+                  Drag &amp; drop a file here, or click to browse
+                </span>
+                <span className="upload-dropzone__hint">PDF, DOCX, JPG, or PNG</span>
+              </div>
+            </Field>
+
+            {attachedFile && (
+              <div className="uploaded-file">
+                <div className="uploaded-file__info">
+                  {attachedFile.type.includes('image') ? (
+                    <ImageIcon size={15} />
+                  ) : (
+                    <FileText size={15} />
+                  )}
+                  <span className="uploaded-file__name">{attachedFile.name}</span>
+                  <span className="uploaded-file__size">{attachedFile.size}</span>
+                </div>
+                <IconButton
+                  label="Remove attachment"
+                  size="sm"
+                  onClick={() => setAttachedFile(null)}
+                >
+                  <X size={15} />
+                </IconButton>
               </div>
             )}
+
+            {formError && <Alert tone="danger">{formError}</Alert>}
+
+            <Button
+              type="submit"
+              variant="primary"
+              fullWidth
+              loading={isSaving}
+              disabled={!newAssignment.classId}
+              iconLeft={!isSaving ? <Plus size={16} /> : null}
+            >
+              {isSaving ? 'Posting...' : 'Post assignment'}
+            </Button>
+          </form>
+        </Card>
+
+        <section className="workspace-col" aria-labelledby="active-assignments-title">
+          <div className="ui-section-head">
+            <h2 className="ui-section-title" id="active-assignments-title">
+              Active assignments
+            </h2>
+            <Badge tone="neutral">
+              {assignments.length} {assignments.length === 1 ? 'assignment' : 'assignments'}
+            </Badge>
           </div>
-          <button type="submit" className="btn primary-btn full-width" style={{ marginTop: '0.5rem' }}>{newAssignment.id ? 'Update' : 'Create Assignment'}</button>
-        </form>
-      </PopCard>
-      <motion.div variants={containerVariants}>
-        <h2 style={{ marginBottom: '1.5rem' }}>Active Assignments</h2>
-        {assignments.map(a => <PopCard key={a.id || a._id} style={{ padding: '0', marginBottom: '1.5rem' }}><AssignmentCard assignment={a} role="Teacher" onEdit={handleEdit} profileData={profileData} /></PopCard>)}
-      </motion.div>
-    </motion.div>
+
+          {assignments.length === 0 ? (
+            <EmptyState
+              media={
+                <span className="empty-state-icon">
+                  <ClipboardList size={22} />
+                </span>
+              }
+              title="No assignments posted yet"
+              description="Post your first assignment using the form to share instructions and materials with your students."
+            />
+          ) : (
+            <Motion.div
+              className="assignment-list"
+              variants={staggerContainer}
+              initial="hidden"
+              animate="show"
+            >
+              {assignments.map((assignment) => (
+                <AssignmentCard
+                  key={assignment._id || assignment.id}
+                  assignment={assignment}
+                  role="Teacher"
+                  profileData={profileData}
+                />
+              ))}
+            </Motion.div>
+          )}
+        </section>
+      </div>
+    </Motion.div>
   );
 };
+
 export default AssignmentsView;

@@ -1,0 +1,460 @@
+========================================================================
+LABCONNECT — PROJECT INTERVIEW / DOUBT-SOLVING PROMPT
+========================================================================
+HOW TO USE:
+1. Copy everything in this file into any AI chat (ChatGPT, Gemini, Claude, etc.).
+2. Then type your question at the bottom, or just ask naturally.
+3. Ask things like "How does login work?", "Which database is used?",
+   "What happens when a student joins a class?", "Explain the chat flow",
+   "What are the weak points of this project?", etc.
+4. The AI must answer ONLY from the project context below. If something is
+   not in the code, it should say so instead of inventing it.
+========================================================================
+
+
+--------------------- BEGIN PROMPT (paste from here) ---------------------
+
+You are a senior full-stack engineer and technical interviewer who knows the
+"LabConnect" project below in detail. I will ask you questions about how the
+project works, what a user does for a specific task, which database/tools are
+used, and interview-style questions. Answer like an expert who has read the
+whole codebase.
+
+RULES FOR YOUR ANSWERS:
+- Be accurate. Use ONLY the project facts provided. If a detail is not covered,
+  clearly say "This is not shown in the provided context" and suggest where to
+  look (file/route/model).
+- When useful, mention the exact file, function, route, or model involved,
+  e.g. "server.js -> POST /api/auth/login", "src/models/Class.js".
+- Explain flows step by step (frontend -> API -> database -> response).
+- For "what does a user do" questions, describe the exact clicks/actions and
+  what happens behind the scenes.
+- For interview questions, give a clear, confident answer plus 1-2 follow-up
+  points an interviewer might probe.
+- Keep answers practical and structured with short headings or bullets.
+- Do not invent features that are not implemented. Distinguish between
+  "implemented", "partially implemented", and "missing / mock data".
+
+========================================================================
+1. PROJECT SUMMARY
+========================================================================
+LabConnect is a web app for teacher-student interaction, similar to Google
+Classroom. It provides a shared space for classes combining:
+- Separate Student and Teacher dashboards
+- Group chat / classroom messaging
+- Online sessions and meeting links (video feature is not truly implemented)
+- Assignments: teachers post tasks, students upload submissions
+- Resource library for study materials
+- Attendance tracking and class analytics
+- AI Study Assistant powered by Google Gemini 2.5 Flash
+
+Core idea: a teacher creates a class and shares a 6-character join code.
+Students join with that code. Both sides then use dashboards for classes,
+assignments, announcements, attendance, resources, chat, and AI help.
+
+========================================================================
+2. TECH STACK (as used in the code)
+========================================================================
+Frontend:
+- React 19 + Vite 8 (beta)
+- react-router-dom 7 (Routes/Route, plus manual hash/history view switching)
+- framer-motion / motion for animations
+- lucide-react for icons
+- axios is installed, but most data fetching uses the native fetch API
+- Plain CSS (App.css, index.css) with inline styles; no UI framework
+
+Backend:
+- Node.js + Express 5 (single file: server.js)
+- Mongoose 9 (MongoDB ODM)
+- bcryptjs for password hashing
+- jsonwebtoken (JWT) for auth tokens
+- cors, dotenv
+- nodemailer is installed (not wired into core flows)
+
+Database:
+- MongoDB (local instance or MongoDB Atlas). Connection string from
+  MONGODB_URI in .env.
+
+External API:
+- Google Gemini API, model gemini-2.5-flash, called directly from the
+  frontend using VITE_GEMINI_API_KEY.
+
+Build/run:
+- npm run dev (Vite only)
+- npm run dev:client (Vite on 127.0.0.1:5173)
+- npm run dev:server (node server.js)
+- npm run dev:all (scripts/start-dev.mjs starts both)
+- npm run build, npm run lint
+
+========================================================================
+3. HIGH-LEVEL ARCHITECTURE
+========================================================================
+- The React SPA talks to the Express API using API_BASE_URL.
+- API base URL: src/config/api.js -> VITE_API_URL or http://127.0.0.1:5000.
+- Backend listens on port 5000 (hardcoded in server.js).
+- MongoDB is accessed through Mongoose models in src/models/.
+- Auth uses JWT: login returns a token; protected routes require
+  "Authorization: Bearer <token>".
+- The frontend stores token, role, and user JSON in localStorage and also
+  keeps currentUser in React Context (src/context/AppContext.jsx) plus some
+  view state in sessionStorage.
+- Chat is NOT WebSocket-based. It uses polling every 2.5 seconds.
+
+========================================================================
+4. FOLDER / FILE MAP
+========================================================================
+Root:
+- server.js                  Express server, all API routes, DB connect, seed
+- vite.config.js             Vite dev server config (127.0.0.1:5173)
+- package.json               scripts + dependencies
+- .env                       MONGODB_URI, JWT_SECRET, VITE_GEMINI_API_KEY
+- scripts/start-dev.mjs      Runs backend + frontend together
+
+src/:
+- App.jsx                    Top-level routing, view switching, theme, logout
+- main.jsx                   React entry, AppProvider + BrowserRouter
+- context/AppContext.jsx     Global currentUser, assignments, meetings
+- config/api.js              API_BASE_URL
+- data/mockData.js           Static demo data for dashboards/analytics
+- components/                Shared screens
+  - Home.jsx, AuthPage.jsx, QuickJoin.jsx
+  - StudentDashboard.jsx, TeacherDashboard.jsx
+  - ClassStream.jsx, GroupChat.jsx, VideoConference.jsx
+  - AssignmentCard.jsx, MeetingCard.jsx, Setup.jsx, ChatRoom.jsx
+  - ui/PopCard.jsx
+- components/student/        Student dashboard sections
+  - Overview, AssignmentsView, AttendanceInsights, CalendarView,
+    Communications, MeetingsView, ResourceLibrary, AIAssistant,
+    Sidebar, TopNav, HelpCenter
+- components/teacher/        Teacher dashboard sections
+  - Overview, MyClasses, AssignmentsView, Grading, Attendance,
+    AnalyticsReports, StudentInsights, CalendarView, Communications,
+    MeetingsView, ResourceRoom, AIAssistant, TempLabSession,
+    Sidebar, TopNav
+- models/                    Mongoose schemas (see section 5)
+
+========================================================================
+5. DATABASE MODELS (MongoDB / Mongoose)
+========================================================================
+User (src/models/User.js)
+- fullName (required), name, email (required, unique), password (required,
+  bcrypt hash), role (enum: 'Student' | 'Teacher')
+- Student fields: courses[], credits, totalCreditsGoal, classRank,
+  totalStudents, weeklyStudyProgress, weeklyStudyGoal
+- Teacher fields: classes[], assignmentsToGrade, classesTodayCount,
+  nextClass, avgAttendance, avgClassGrade, activeStudentsCount
+- timestamps: true
+- pre-save hook copies fullName into name if name is empty
+
+Class (src/models/Class.js)
+- courseName (required), teacherId (ref User, required)
+- joinCode (unique, required, auto-generated 6 chars A-Z0-9, uppercase)
+- enrolledStudents[] (ref User)
+- timestamps
+
+Assignment (src/models/Assignment.js)
+- title (required), description, classId (ref Class), dueDate
+- className (required), points (default 100)
+- file metadata: fileName, fileType, fileSize, fileData
+- uploadedBy (default 'Instructor')
+- submissions[]: { studentId (ref User), fileUrl, fileName, submittedAt }
+- timestamps
+
+Submission (src/models/Submission.js)
+- assignmentId (ref Assignment, required)
+- studentName (required), studentId (ref User)
+- fileName (required), fileData (Base64 or URL)
+- score, graded (default false), submittedAt
+- timestamps
+- Note: submissions are duplicated/synced between Assignment.submissions and
+  the Submission collection.
+
+Attendance (src/models/Attendance.js)
+- classId (ref Class, required)
+- date (String, YYYY-MM-DD, required)
+- records[]: { studentId (ref User), status: 'present' | 'absent' }
+- unique compound index on { classId, date }
+- timestamps
+
+Session (src/models/Session.js)
+- title (required; for temp chat the OTP is appended to the title)
+- classGroup (default 'General')
+- date, time, link (required), otp (required)
+- isTempChat (default false)
+- timestamps
+
+Message (src/models/Message.js)
+- roomId (required), sender (required), text (required), time (required)
+- file, fileSize, fileData (attachments stored as Base64)
+- isSystem (default false)
+- timestamps
+
+Resource (src/models/Resource.js)
+- title, description, url (required), classGroup, uploadedBy (required)
+- timestamps
+
+Announcement (src/models/Announcement.js)
+- text, className (required), author (default 'Instructor'),
+  avatarColor (default '#0284c7')
+- timestamps
+
+========================================================================
+6. BACKEND API ROUTES (server.js)
+========================================================================
+AUTH
+- POST /api/auth/register
+  Body: fullName, email, password, role. Rejects duplicate email. Hashes
+  password with bcrypt (10 rounds). Saves user.
+- POST /api/auth/login
+  Body: email, password, role. Finds user by email + role, compares bcrypt
+  hash, signs JWT { id, role } with JWT_SECRET (fallback 'secretkey'),
+  expires in 1 day. Returns token + basic user info.
+- GET /api/users/profile  (protected)
+  Returns the logged-in user's profile and dashboard fields.
+
+CLASSES
+- POST /api/classes/create  (protected, Teacher only)
+  Body: courseName. Creates Class with auto joinCode, teacherId = token id.
+- POST /api/classes/join  (protected, Student only)
+  Body: joinCode. Finds class by uppercased/trimmed code, prevents duplicate
+  enrollment, pushes student's ObjectId into enrolledStudents.
+- GET /api/classes/me  (protected)
+  Teacher: classes where teacherId = me. Student: classes where
+  enrolledStudents includes me. Populates teacher and students.
+- GET /api/classes/:classId  (protected)
+- POST /api/classes/:classId/remove-student  (protected, Teacher only)
+  Body: studentId. Filters student out of enrolledStudents.
+
+ATTENDANCE / STATS
+- POST /api/classes/:classId/attendance  (protected, Teacher only)
+  Body: date, records[]. Upserts one Attendance doc per class+date.
+- GET /api/classes/:classId/stats  (protected)
+  Computes per-student attendance rate and average grade, plus class-level
+  average grade, average attendance, and assignment velocity (percent of
+  enrolled students who submitted the most recent assignment).
+
+RESOURCES
+- GET /api/resources                 all resources, newest first
+- GET /api/resources/user/:userId    resources by uploader
+- POST /api/resources                requires userId in body
+
+ASSIGNMENTS
+- GET /api/assignments               all assignments, newest first
+- GET /api/assignments/user/:userId  assignments by creator
+- GET /api/assignments/class/:classId (protected)
+- POST /api/assignments              requires userId
+- POST /api/assignments/create       creates without auth check
+- GET /api/classes/:classId/assignments (protected)
+- POST /api/assignments/:assignmentId/submit (protected, student)
+  Body: fileUrl, fileName. Upserts into Assignment.submissions and syncs to
+  the Submission collection.
+- DELETE /api/assignments/:id
+
+ANNOUNCEMENTS
+- GET /api/announcements
+- POST /api/announcements
+- POST /api/classes/:classId/announcements (protected)
+  Body: text. Author name comes from the logged-in user.
+- DELETE /api/announcements/:id
+
+SUBMISSIONS
+- GET /api/submissions/:assignmentId
+- GET /api/submissions/user/:userId
+- POST /api/submissions  requires userId; syncs into Assignment.submissions
+
+SESSIONS / MEETINGS
+- GET /api/sessions
+- POST /api/sessions
+  Generates a random 6-digit OTP. If isTempChat, appends "[OTP: xxxxxx]" to
+  the title.
+- GET /api/sessions/join/:otp        find session by OTP
+- GET /api/sessions/status/:roomId   { active: true/false } by title
+- DELETE /api/sessions/:id           deletes session + its messages
+- DELETE /api/sessions/by-title/:title deletes session + messages by title
+
+CHAT MESSAGES
+- GET /api/messages/:roomId
+  Query: sender, isTyping, isHost. Updates in-memory presence (roomPresence),
+  expires members after 6 seconds of inactivity, returns messages + members.
+- POST /api/messages
+  Body: roomId, sender, text, time, optional file/fileSize/fileData/isSystem.
+
+========================================================================
+7. FRONTEND ROUTING & NAVIGATION
+========================================================================
+src/App.jsx controls the app with a mix of React Router routes and a
+"currentView" state string. Views: home, quick-join, student-auth,
+teacher-auth, student-dashboard, teacher-dashboard, video, chat, stream.
+- /teacher-dashboard/class/:classId renders ClassStream.
+- Login success sends the user to /student-dashboard or /teacher-dashboard.
+- Browser back/forward is handled with history.pushState + popstate, and
+  confirmation prompts prevent accidental logout/leaving a guest session.
+- Theme (dark/light) is toggled in App.jsx via data-theme on <html>.
+- View state is persisted in sessionStorage; auth state in localStorage.
+
+Dashboards:
+- StudentDashboard / TeacherDashboard use a Sidebar + TopNav + activeSection
+  state to switch between section components (Overview, Assignments, etc.).
+- ClassStream is the class detail page: announcements, assignments,
+  submissions, attendance, stats, join code, student list.
+
+========================================================================
+8. AUTHENTICATION FLOW (end to end)
+========================================================================
+1. User opens Home, picks Student or Teacher, goes to AuthPage.
+2. AuthPage calls POST /api/auth/register or POST /api/auth/login.
+3. On login success, backend returns JWT + user info.
+4. Frontend stores token, userRole, and user JSON in localStorage, sets
+   currentUser in AppContext, and navigates to the correct dashboard.
+5. Protected API calls read localStorage token and send
+   "Authorization: Bearer <token>".
+6. Backend middleware authenticateToken verifies the JWT and attaches
+   req.user = { id, role }.
+7. Logout clears state and navigates home.
+
+Demo users are seeded automatically on first DB connect:
+- Student: alexander@example.com / password123
+- Teacher: jenkins@example.com / password123
+
+========================================================================
+9. KEY FEATURE FLOWS
+========================================================================
+CLASS CREATION / JOINING
+- Teacher: dashboard -> create class -> POST /api/classes/create -> gets a
+  6-char joinCode.
+- Student: dashboard -> join class -> enters joinCode ->
+  POST /api/classes/join -> student ObjectId added to enrolledStudents.
+- ClassStream shows the code so the teacher can share it.
+
+ASSIGNMENTS
+- Teacher creates an assignment tied to a class (className + classId).
+- Student opens the class stream / assignments view and submits a file.
+- File is read as Base64 on the client and sent as fileUrl/fileData.
+- Backend saves it inside Assignment.submissions and upserts a Submission.
+- Teacher can view submissions and grade them (score + graded) via Grading /
+  Attendance stats calculations.
+
+ATTENDANCE
+- Teacher picks a date and marks each student present/absent.
+- POST /api/classes/:classId/attendance upserts the day's records.
+- Student AttendanceInsights and teacher Attendance/Analytics read from these
+  records and computed stats.
+
+GROUP CHAT
+- GroupChat.jsx polls GET /api/messages/:roomId every 2.5s.
+- Each poll sends sender, isTyping, isHost to update presence.
+- Presence lives in the server's in-memory roomPresence object; members are
+  dropped after 6s without a poll.
+- Messages and attachments are stored in MongoDB (attachments as Base64).
+- Teacher/host can terminate a session; DELETE /api/sessions/by-title/:title
+  removes the session and all its messages, and students see a "Session
+  Ended" overlay.
+
+QUICK JOIN (GUEST)
+- Home -> Quick Join -> user enters a name and session title/OTP.
+- Guest role is set in state; they land in the chat view without an account.
+- Guests are blocked from protected actions that require a JWT.
+
+AI STUDY ASSISTANT
+- Student and Teacher Communications/AIAssistant screens call Gemini 2.5
+  Flash directly from the browser using VITE_GEMINI_API_KEY.
+- The response is rendered with a lightweight custom Markdown renderer
+  (bold, lists, headers, simple tables) and a typewriter effect.
+- There is no backend proxy for Gemini in this project.
+
+VIDEO / MEETINGS
+- Meetings are modeled by Session (title, date, time, link, OTP).
+- MeetingCard/MeetingsView display and create meeting links.
+- There is currently NO real WebRTC/video implementation in the codebase.
+  VideoConference.jsx currently contains a duplicate of the TeacherDashboard
+  component rather than a working video call UI. Treat video calling as
+  "not implemented / placeholder" unless the code is updated.
+
+========================================================================
+10. SECURITY / QUALITY NOTES (good interview talking points)
+========================================================================
+- Passwords are hashed with bcrypt; JWT auth is used for protected routes.
+- However, JWT_SECRET falls back to 'secretkey' if not set.
+- Several write routes are public (resources, assignments create, submissions,
+  announcements, sessions, messages) and do not verify the caller.
+- Gemini API key is exposed to the browser via VITE_ prefix; a backend proxy
+  would be safer.
+- CORS allows any localhost/127.0.0.1 and any vercel.app origin.
+- Attachments are stored as Base64 inside MongoDB; this can bloat documents
+  and hit size limits. A file service (S3/Cloudinary) would be better.
+- Chat uses polling, not WebSockets, so it is not truly real-time and scales
+  poorly. roomPresence is in-memory, so it is lost on server restart and does
+  not work across multiple server instances.
+- Submissions are stored in two places (Assignment.submissions and Submission),
+  which risks inconsistency.
+- Some dashboards/analytics use mock data (src/data/mockData.js), so not every
+  number is live from the database.
+- Port 5000 is hardcoded in server.js even though README mentions PORT env.
+- There are duplicate/placeholder files (e.g. VideoConference.jsx) and some
+  unused dependencies (axios, nodemailer) — signs the project is a student /
+  mini project rather than production-ready.
+
+========================================================================
+11. HOW TO ANSWER SPECIFIC QUESTION TYPES
+========================================================================
+- "What database is used?" -> MongoDB via Mongoose. List the 9 models and
+  explain relationships (User <-> Class via teacherId/enrolledStudents,
+  Assignment -> Class, Submission -> Assignment + User, etc.).
+- "How does X section work?" -> Identify the frontend component, the API
+  route it calls, the Mongoose model it touches, and the response flow.
+- "What does a user do to ...?" -> Give the exact UI path and backend calls.
+- "How would you improve / scale this?" -> Use section 10 and propose
+  WebSockets, auth on all routes, a file service, a Gemini proxy, env-based
+  config, and removing mock data.
+- "Interview question about this project" -> Answer as the developer:
+  motivation, architecture, hardest part, trade-offs, what you would change.
+
+========================================================================
+12. SAMPLE QUESTION BANK (you can ask these or anything else)
+========================================================================
+General
+- Give me a 60-second project pitch for an interview.
+- What problem does LabConnect solve and who are its users?
+- What is the complete tech stack and why was it chosen?
+
+Database
+- Which database is used and what are all the collections/models?
+- Explain the relationship between User, Class, Assignment, and Submission.
+- Why is there both Assignment.submissions and a Submission collection?
+- How is attendance stored and why is there a unique index?
+
+Backend
+- Walk me through the login flow from click to JWT.
+- Which routes are protected and how does authenticateToken work?
+- How does a student join a class using a code?
+- How are class stats (attendance rate, average grade, velocity) calculated?
+- What happens when a teacher deletes/terminates a session?
+
+Frontend
+- How does App.jsx decide which view to show?
+- How do the Student and Teacher dashboards switch sections?
+- How does the chat update in near real-time?
+- How does the AI Assistant work and where is the API key used?
+
+Feature-specific
+- What exactly does a student do to submit an assignment?
+- What does a teacher do to take attendance?
+- How does Quick Join work for a guest?
+- How is dark mode implemented?
+
+Critique / interview
+- What are the biggest weaknesses of this project?
+- If traffic grew 100x, what would break first and how would you fix it?
+- What would you refactor first and why?
+- Which parts are real vs mock data?
+- How would you make video calling actually work?
+
+========================================================================
+END OF PROJECT CONTEXT
+========================================================================
+
+Now answer my question. If it is not answerable from the context above, say
+what is missing and point me to the file/route/model to check.
+
+MY QUESTION:
+>

@@ -1,7 +1,10 @@
-import React, { useState, useEffect, useRef, useContext } from 'react';
-import { Moon, Sun, LogOut, Hexagon } from 'lucide-react';
+import React, { useState, useEffect, useRef, useContext, useCallback } from 'react';
+import { Moon, Sun } from 'lucide-react';
 import { Routes, Route, useNavigate } from 'react-router-dom';
 import { AppContext } from './context/AppContext';
+import Logo from './components/ui/Logo';
+import Button from './components/ui/Button';
+import IconButton from './components/ui/IconButton';
 
 import Home from './components/Home';
 import AuthPage from './components/AuthPage';
@@ -118,12 +121,15 @@ function App() {
     navigate(dashboardPath);
   };
 
-  const handleOpenRoom = (roomType, subject) => {
+  const handleOpenRoom = useCallback((roomType, subject) => {
     setActiveSubject(subject);
-    updateView(roomType, userRole, subject);
-  };
+    setCurrentView(roomType);
+    const isDashboard = roomType === 'student-dashboard' || roomType === 'teacher-dashboard';
+    const path = isDashboard ? `/${roomType}` : `#${roomType}`;
+    window.history.pushState({ view: roomType, userRole, activeSubject: subject }, '', path);
+  }, [userRole]);
 
-  const handleBackToDashboard = () => {
+  const handleBackToDashboard = useCallback(() => {
     if (userRole === 'Guest') {
       const confirmLeave = window.confirm("Are you sure you want to leave this session?");
       if (confirmLeave) {
@@ -140,9 +146,9 @@ function App() {
       setActiveSubject(null);
       navigate(dashboardPath);
     }
-  };
+  }, [userRole, navigate]);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     const confirmLogout = window.confirm("Are you sure you want to log out?");
     if (confirmLogout) {
       setUserRole(null);
@@ -152,16 +158,20 @@ function App() {
       setActiveSubject(null);
       navigate('/');
     }
-  };
+  }, [navigate, setCurrentUser]);
 
-  const handleQuickJoinSubmit = (name, actualTitle) => {
+  const handleQuickJoinSubmit = (name, session) => {
+    const title = typeof session === 'string' ? session : session?.title;
+    const link = typeof session === 'object' && session && !session.isTempChat ? session.link : '';
+    const isMeeting = Boolean(link && /^https?:\/\//i.test(link));
+    const subject = isMeeting ? link : title;
     setUserRole('Guest');
     setUserName(name);
-    setActiveSubject(actualTitle);
-    updateView('chat', 'Guest', actualTitle);
+    setActiveSubject(subject);
+    updateView(isMeeting ? 'video' : 'chat', 'Guest', subject);
   };
 
-  const handleForceLogout = () => {
+  const handleForceLogout = useCallback(() => {
     localStorage.removeItem('token');
     localStorage.removeItem('role');
     setUserRole(null);
@@ -170,42 +180,33 @@ function App() {
     setActiveSubject(null);
     setCurrentView('student-auth');
     navigate('/student-auth');
-  };
+  }, [navigate, setCurrentUser]);
 
   return (
     <div className={`app-container ${currentView !== 'home' ? 'locked' : ''}`}>
-      <nav className="navbar">
-        <div className="brand" onClick={() => userRole ? handleBackToDashboard() : handleNavigate('home')} 
-             style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', height: '40px' }}>
-          <img 
-            src="/logo.png" 
-            alt="LabConnect Logo" 
-            style={{ 
-              height: '100%', 
-              objectFit: 'contain'
-            }} 
-          />
-        </div>
-        <div className="nav-actions">
+      <header className="app-navbar">
+        <Logo onClick={() => (userRole ? handleBackToDashboard() : handleNavigate('home'))} />
+        <div className="app-navbar__actions">
           {!userRole && currentView === 'home' && (
-            <button 
-              onClick={() => handleNavigate('quick-join')}
-              style={{ padding: '0.4rem 1.2rem', background: 'var(--accent)', color: 'white', borderRadius: '20px', border: 'none', fontWeight: '600', cursor: 'pointer', fontSize: '0.9rem', marginRight: '0.5rem' }}>
+            <Button variant="secondary" size="sm" onClick={() => handleNavigate('quick-join')}>
               Quick Join
-            </button>
+            </Button>
           )}
-          <button className="theme-toggle" onClick={toggleTheme}>
-            {isDarkMode ? <Sun size={20} /> : <Moon size={20} />}
-          </button>
+          <IconButton
+            label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={toggleTheme}
+          >
+            {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
+          </IconButton>
         </div>
-      </nav>
+      </header>
 
       <div className={`main-wrapper ${currentView !== 'home' ? 'locked' : ''}`}>
         <Routes>
           <Route path="/teacher-dashboard/class/:classId" element={<ClassStream onBack={handleBackToDashboard} onOpenRoom={handleOpenRoom} />} />
           <Route path="*" element={
             <>
-              {currentView === 'home' && <div className="centered-view"><Home onNavigate={handleNavigate} /></div>}
+              {currentView === 'home' && <Home onNavigate={handleNavigate} />}
               {currentView === 'quick-join' && <QuickJoin onJoin={handleQuickJoinSubmit} onBack={() => handleNavigate('home')} />}
               {currentView === 'student-auth' && <div className="centered-view"><AuthPage role="Student" onBack={() => handleNavigate('home')} onLoginSuccess={handleLoginSuccess} /></div>}
               {currentView === 'teacher-auth' && <div className="centered-view"><AuthPage role="Teacher" onBack={() => handleNavigate('home')} onLoginSuccess={handleLoginSuccess} /></div>}
@@ -213,7 +214,7 @@ function App() {
               {currentView === 'student-dashboard' && <StudentDashboard onOpenRoom={handleOpenRoom} onLogout={handleLogout} onForceLogout={handleForceLogout} />}
               {currentView === 'teacher-dashboard' && <TeacherDashboard onOpenRoom={handleOpenRoom} onLogout={handleLogout} onForceLogout={handleForceLogout} />}
               
-              {currentView === 'video' && <VideoConference subject={activeSubject} onBack={handleBackToDashboard} />}
+              {currentView === 'video' && <VideoConference subject={activeSubject} userName={userName} onBack={handleBackToDashboard} />}
               {currentView === 'chat' && <GroupChat subject={activeSubject} userName={userName} userRole={userRole} onBack={handleBackToDashboard} />}
               {currentView === 'stream' && <ClassStream subject={activeSubject} onBack={handleBackToDashboard} onOpenRoom={handleOpenRoom} />}
             </>

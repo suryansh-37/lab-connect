@@ -1,102 +1,296 @@
-import React, { useState, useEffect } from 'react';
-import { API_BASE_URL } from '../../config/api';
-import { motion } from 'framer-motion';
-import { PopCard, containerVariants } from '../ui/PopCard';
-import { Folder, MoreVertical, FileText, Video, UploadCloud, SlidersHorizontal, Grid, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion as Motion } from 'framer-motion';
+import {
+  AlertCircle,
+  ExternalLink,
+  FileText,
+  Folder,
+  RefreshCw,
+  Search,
+  UploadCloud,
+} from 'lucide-react';
+import { apiFetch } from '../../config/api';
+import { staggerContainer, staggerItem } from '../../lib/motion';
+import Alert from '../ui/Alert';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import { Input, Select } from '../ui/Field';
+import PageHeader from '../ui/PageHeader';
+import Skeleton from '../ui/Skeleton';
+
+const FOLDER_TONES = ['accent', 'teal', 'amber', 'violet', 'blue'];
+const PAGE_SIZE = 12;
+
+const formatDate = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
 
 const ResourceLibrary = () => {
   const [resources, setResources] = useState([]);
+  const [groups, setGroups] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [filterClass, setFilterClass] = useState('All');
 
-  useEffect(() => {
-    const fetchResources = async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/api/resources`);
-        if (res.ok) {
-          const data = await res.json();
-          setResources(data);
-        }
-      } catch (err) {
-        console.error("Failed to fetch resources");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchResources();
+  const fetchResources = useCallback(async (pageToLoad, append, query, group) => {
+    if (append) setIsLoadingMore(true);
+    else {
+      setIsLoading(true);
+      setError('');
+    }
+    try {
+      const params = new URLSearchParams({ page: String(pageToLoad), limit: String(PAGE_SIZE) });
+      if (query.trim()) params.set('q', query.trim());
+      if (group && group !== 'All') params.set('group', group);
+
+      const res = await apiFetch(`/api/resources?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load resources.');
+      const data = await res.json();
+      const nextItems = Array.isArray(data.items) ? data.items : [];
+
+      setResources((prev) => (append ? [...prev, ...nextItems] : nextItems));
+      setTotal(data.total || 0);
+      setPage(data.page || pageToLoad);
+      setHasMore(Boolean(data.hasMore));
+      if (Array.isArray(data.groups)) setGroups(data.groups);
+    } catch (err) {
+      console.error('Failed to fetch resources:', err);
+      setError('Unable to load the resource library right now.');
+    } finally {
+      setIsLoading(false);
+      setIsLoadingMore(false);
+    }
   }, []);
 
-  const classGroups = ['General', ...new Set(resources.map(r => r.classGroup).filter(c => c !== 'General'))];
-  
-  const folders = classGroups.map((group, idx) => {
-    const count = resources.filter(r => r.classGroup === group).length;
-    const colors = ['#3b82f6', '#10b981', '#f59e0b', '#0ea5e9', '#8b5cf6'];
-    const color = colors[idx % colors.length];
-    return {
-      title: group === 'General' ? 'General Resources' : group,
-      code: group === 'General' ? 'Broadcast' : 'Course Module',
-      count: count,
-      bg: `${color}15`,
-      color: color
-    };
-  });
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(searchQuery), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    fetchResources(1, false, debouncedQuery, filterClass);
+  }, [debouncedQuery, filterClass, fetchResources]);
+
+  const classGroups = useMemo(() => {
+    const list = groups.map((entry) => entry.classGroup).filter(Boolean);
+    return list.includes('General') ? list : ['General', ...list];
+  }, [groups]);
+
+  const folders = useMemo(
+    () =>
+      groups.map((entry, index) => ({
+        group: entry.classGroup,
+        title: entry.classGroup === 'General' ? 'General Resources' : entry.classGroup,
+        label: entry.classGroup === 'General' ? 'Broadcast' : 'Course module',
+        count: entry.count,
+        tone: FOLDER_TONES[index % FOLDER_TONES.length],
+      })),
+    [groups]
+  );
+
+  const hasActiveFilters = searchQuery.trim().length > 0 || filterClass !== 'All';
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setFilterClass('All');
+  };
+
+  const retry = () => fetchResources(1, false, debouncedQuery, filterClass);
+  const loadMore = () => fetchResources(page + 1, true, debouncedQuery, filterClass);
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
-      <div style={{ marginBottom: '2.5rem' }}>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem' }}>Library / <span style={{ color: '#0284c7' }}>Course Folders</span></p>
-        <h1 style={{ fontSize: 'clamp(1.8rem, 4vw, 2.5rem)', fontWeight: 800, color: 'var(--text-main)' }}>Academic Modules</h1>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-          <p style={{ color: 'var(--text-muted)' }}>Access and organize your curated subject resources.</p>
-          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-            <button style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', padding: '0.6rem 1.2rem', borderRadius: '20px', fontWeight: 600, cursor: 'pointer' }}><SlidersHorizontal size={16}/> Filter</button>
-            <button style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', padding: '0.6rem 1.2rem', borderRadius: '20px', fontWeight: 600, cursor: 'pointer' }}><Grid size={16}/> Layout</button>
+    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
+      <PageHeader
+        eyebrow="Library"
+        title="Academic Modules"
+        subtitle="Access and organize your curated subject resources."
+      />
+
+      {error && (
+        <Alert
+          tone="danger"
+          icon={<AlertCircle size={16} />}
+          className="screen-alert"
+        >
+          <div className="calendar-alert">
+            <span>{error}</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              iconLeft={<RefreshCw size={14} />}
+              onClick={retry}
+            >
+              Try again
+            </Button>
           </div>
-        </div>
-      </div>
+        </Alert>
+      )}
 
-      <div className="responsive-grid-cards" style={{ marginBottom: '3rem' }}>
-        {folders.map((folder, idx) => (
-          <PopCard key={idx} style={{ display: 'flex', flexDirection: 'column', padding: '1.5rem', cursor: 'pointer' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem' }}>
-              <div style={{ background: folder.bg, color: folder.color, padding: '0.75rem', borderRadius: '12px' }}><Folder size={24}/></div>
-              <MoreVertical size={20} color="var(--text-muted)"/>
-            </div>
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.2rem' }}>{folder.title}</h3>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, marginBottom: '1rem', display: 'block' }}>{folder.code}</span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', marginTop: 'auto' }}>
-              <span style={{ fontSize: '1.5rem', fontWeight: 800, color: folder.color }}>{folder.count}</span><span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>Resources</span>
-            </div>
-          </PopCard>
-        ))}
-      </div>
-
-      <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <h2 style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-main)' }}>Shared Resources ({resources.length})</h2>
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {isLoading ? (
-            <p style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>Loading materials...</p>
-          ) : resources.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem', background: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border)' }}>
-               <UploadCloud size={40} color="var(--text-muted)" style={{ marginBottom: '1rem', opacity: 0.5 }} />
-               <p style={{ color: 'var(--text-muted)' }}>No shared resources available at the moment.</p>
-            </div>
-          ) : resources.map((file, idx) => (
-            <PopCard key={file._id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1.25rem 1.5rem', background: 'var(--bg-main)', flexWrap: 'wrap', gap: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', minWidth: '220px', flex: 1 }}>
-                <div style={{ background: '#3b82f615', padding: '0.8rem', borderRadius: '12px', flexShrink: 0 }}><FileText size={20} color="#3b82f6"/></div>
-                <div><h4 style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-main)' }}>{file.title}</h4><span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{file.description}</span></div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                <span style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', padding: '0.3rem 0.8rem', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 700 }}>{file.classGroup}</span>
-                <a href={file.url} target="_blank" rel="noreferrer" style={{ background: '#0284c7', color: 'white', padding: '0.5rem 1rem', borderRadius: '8px', fontSize: '0.85rem', fontWeight: 700, textDecoration: 'none' }}>Open Link</a>
-              </div>
-            </PopCard>
+      {!isLoading && !error && folders.length > 0 && (
+        <div className="resource-folder-grid">
+          {folders.map((folder) => (
+            <button
+              key={folder.group}
+              type="button"
+              className={[
+                'ui-card ui-card--interactive resource-folder',
+                filterClass === folder.group ? 'is-active' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              onClick={() => setFilterClass(filterClass === folder.group ? 'All' : folder.group)}
+              aria-pressed={filterClass === folder.group}
+            >
+              <span className={`resource-folder__icon resource-folder__icon--${folder.tone}`}>
+                <Folder size={20} />
+              </span>
+              <span className="resource-folder__title">{folder.title}</span>
+              <span className="resource-folder__meta">{folder.label}</span>
+              <span className="resource-folder__count">
+                {folder.count}
+                <span>resources</span>
+              </span>
+            </button>
           ))}
         </div>
+      )}
+
+      {!isLoading && !error && total > 0 && (
+        <div className="filter-bar">
+          <div className="filter-bar__search">
+            <Input
+              type="search"
+              icon={<Search size={15} />}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search resources..."
+              aria-label="Search resources"
+            />
+          </div>
+          <div className="filter-bar__select">
+            <Select
+              value={filterClass}
+              onChange={(event) => setFilterClass(event.target.value)}
+              aria-label="Filter by class group"
+            >
+              <option value="All">All groups</option>
+              {classGroups.map((group) => (
+                <option key={group} value={group}>
+                  {group === 'General' ? 'General Resources' : group}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+      )}
+
+      <div className="ui-section-head">
+        <h2 className="ui-section-title">
+          Shared Resources <span className="ui-tertiary resource-count">({total})</span>
+        </h2>
       </div>
-    </motion.div>
+
+      {isLoading ? (
+        <div className="resource-list" aria-hidden="true">
+          {[0, 1, 2].map((item) => (
+            <Card className="resource-row" key={item}>
+              <div className="resource-row__main">
+                <Skeleton width={36} height={36} radius="8px" />
+                <div className="resource-row__body">
+                  <Skeleton width="45%" height={15} />
+                  <Skeleton width="70%" height={12} />
+                </div>
+              </div>
+              <Skeleton width={92} height={32} radius="8px" />
+            </Card>
+          ))}
+        </div>
+      ) : resources.length === 0 ? (
+        <EmptyState
+          media={
+            <span className="empty-state-icon">
+              {hasActiveFilters ? <FileText size={22} /> : <UploadCloud size={22} />}
+            </span>
+          }
+          title={
+            hasActiveFilters
+              ? 'No resources match your filters'
+              : 'No shared resources yet'
+          }
+          description={
+            hasActiveFilters
+              ? 'Try adjusting your search or choosing a different resource group.'
+              : 'When your instructors share materials, they will show up here by course folder.'
+          }
+          actions={
+            hasActiveFilters ? (
+              <Button variant="secondary" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            ) : null
+          }
+        />
+      ) : (
+        <>
+          <Motion.div className="resource-list" variants={staggerContainer} initial="hidden" animate="show">
+            {resources.map((file) => (
+              <Card
+                key={file._id}
+                className="resource-row"
+                variants={staggerItem}
+              >
+                <div className="resource-row__main">
+                  <span className="resource-row__icon">
+                    <FileText size={18} />
+                  </span>
+                  <div className="resource-row__body">
+                    <h3>{file.title}</h3>
+                    {file.description && <p>{file.description}</p>}
+                    <div className="resource-row__meta">
+                      <Badge tone="neutral">
+                        {file.classGroup === 'General' ? 'General Resources' : file.classGroup}
+                      </Badge>
+                      {file.uploadedBy && <span>Shared by {file.uploadedBy}</span>}
+                      {formatDate(file.createdAt) && <span>· {formatDate(file.createdAt)}</span>}
+                    </div>
+                  </div>
+                </div>
+                <div className="resource-row__actions">
+                  <a
+                    className="ui-btn ui-btn--secondary ui-btn--sm"
+                    href={file.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open link
+                    <ExternalLink size={14} />
+                  </a>
+                </div>
+              </Card>
+            ))}
+          </Motion.div>
+          {hasMore && (
+            <div className="load-more-row">
+              <Button variant="secondary" loading={isLoadingMore} onClick={loadMore}>
+                {isLoadingMore ? 'Loading...' : `Load more resources (${total - resources.length} left)`}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </Motion.div>
   );
 };
+
 export default ResourceLibrary;
