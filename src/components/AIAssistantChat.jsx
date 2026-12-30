@@ -176,7 +176,7 @@ const ROLE_CONFIG = {
   },
 };
 
-const AIAssistantChat = ({ role = 'Student' }) => {
+const AIAssistantChat = ({ role = 'Student', immersive = false }) => {
   const config = ROLE_CONFIG[role] || ROLE_CONFIG.Student;
   const RoleIcon = config.icon;
   const [messageInput, setMessageInput] = useState('');
@@ -279,20 +279,27 @@ const AIAssistantChat = ({ role = 'Student' }) => {
   };
 
   return (
-    <Motion.div variants={staggerContainer} initial="hidden" animate="show">
-      <PageHeader
-        eyebrow={config.eyebrow}
-        title={config.title}
-        subtitle={config.subtitle}
-        actions={
-          <Badge tone="info" dot>
-            Gemini 2.5 Flash
-          </Badge>
-        }
-      />
+    <Motion.div
+      className={`ai-page${immersive ? ' ai-page--flush' : ''}`}
+      variants={staggerContainer}
+      initial="hidden"
+      animate="show"
+    >
+      {!immersive && (
+        <PageHeader
+          eyebrow={config.eyebrow}
+          title={config.title}
+          subtitle={config.subtitle}
+          actions={
+            <Badge tone="info" dot>
+              Gemini 2.5 Flash
+            </Badge>
+          }
+        />
+      )}
 
-      <div className="ai-layout">
-        <Card className="ai-chat" flat>
+      <div className={`ai-layout${immersive ? ' ai-layout--flush' : ''}`}>
+        <Card className={`ai-chat${immersive ? ' ai-chat--flush' : ''}`} flat>
           <div className="ai-chat__head">
             <span className="ai-avatar">
               <Bot size={20} />
@@ -304,6 +311,11 @@ const AIAssistantChat = ({ role = 'Student' }) => {
                 {isTyping ? 'Thinking...' : 'Online'}
               </span>
             </div>
+            {immersive && (
+              <Badge tone="info" dot className="ai-chat__badge">
+                Gemini 2.5 Flash
+              </Badge>
+            )}
           </div>
 
           <div className="ai-messages" role="log" aria-live="polite">
@@ -386,7 +398,7 @@ const AIAssistantChat = ({ role = 'Student' }) => {
           </div>
         </Card>
 
-        <aside className="ai-sidebar">
+        <aside className={`ai-sidebar${immersive ? ' ai-sidebar--flush' : ''}`}>
           <Card className="ai-intro-card">
             <span className="ai-intro-card__icon">
               <RoleIcon size={22} />

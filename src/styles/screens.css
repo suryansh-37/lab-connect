@@ -3403,20 +3403,54 @@ body.comms-is-resizing * {
 /* =========================================
    AI assistant
 ======================================== */
+.ai-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-page--flush {
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+}
+
 .ai-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 290px;
   gap: 1.25rem;
   align-items: start;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-layout--flush {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) clamp(250px, 24%, 310px);
+  gap: 0;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
 }
 
 .ai-chat {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   height: min(690px, calc(100vh - 240px));
   min-height: 520px;
   padding: 0;
   overflow: hidden;
+}
+
+.ai-chat--flush {
+  height: 100%;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .ai-chat__head {
@@ -3424,8 +3458,15 @@ body.comms-is-resizing * {
   align-items: center;
   gap: 0.7rem;
   flex-shrink: 0;
+  min-width: 0;
   padding: 0.9rem 1.15rem;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.ai-chat__badge {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .ai-avatar {
@@ -3442,6 +3483,7 @@ body.comms-is-resizing * {
 
 .ai-chat__identity {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 0.1rem;
   min-width: 0;
@@ -3688,6 +3730,15 @@ body.comms-is-resizing * {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-sidebar--flush {
+  padding: 1.15rem;
+  border-left: 1px solid var(--border);
+  background: var(--bg-surface);
+  overflow-y: auto;
 }
 
 .ai-intro-card {
@@ -5502,10 +5553,35 @@ body.comms-is-resizing * {
     min-height: 480px;
   }
 
+  .ai-page--flush {
+    overflow-y: auto;
+  }
+
+  .ai-layout--flush {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+  }
+
+  .ai-chat--flush {
+    flex: none;
+    height: min(620px, calc(100dvh - 190px));
+    min-height: 420px;
+    border-bottom: 1px solid var(--border);
+  }
+
   .ai-sidebar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
     align-items: start;
+  }
+
+  .ai-sidebar--flush {
+    flex: none;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    overflow: visible;
   }
 
   .ai-prompts {
@@ -5515,6 +5591,10 @@ body.comms-is-resizing * {
 }
 
 @media (max-width: 640px) {
+  .ai-chat__badge {
+    display: none;
+  }
+
   .ai-sidebar {
     grid-template-columns: minmax(0, 1fr);
   }

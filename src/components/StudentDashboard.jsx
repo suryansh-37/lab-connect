@@ -86,7 +86,7 @@ const StudentDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
     }
   };
 
-  const isImmersive = activeSection === 'communications';
+  const isImmersive = activeSection === 'communications' || activeSection === 'ai-assistant';
 
   return (
     <div className="portal-layout">

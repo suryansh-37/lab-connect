@@ -133,7 +133,7 @@ const TeacherDashboard = ({ onOpenRoom, onLogout, onForceLogout }) => {
     }
   };
 
-  const isImmersive = activeSection === 'communications' || activeSection === 'active-chat';
+  const isImmersive = activeSection === 'communications' || activeSection === 'active-chat' || activeSection === 'ai-assistant';
 
   return (
     <div className="portal-layout">
