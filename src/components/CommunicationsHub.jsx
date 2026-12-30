@@ -64,6 +64,37 @@ const formatFileSize = (bytes) => {
 };
 
 const MESSAGE_PAGE_SIZE = 30;
+const INBOX_WIDTH_STORAGE_KEY = 'labconnect:comms-inbox-width';
+const MIN_INBOX_WIDTH = 210;
+const MAX_INBOX_WIDTH = 420;
+
+const clampInboxWidth = (value) => Math.min(Math.max(Math.round(value), MIN_INBOX_WIDTH), MAX_INBOX_WIDTH);
+
+const readStoredInboxWidth = () => {
+  try {
+    const stored = Number(window.localStorage.getItem(INBOX_WIDTH_STORAGE_KEY));
+    return Number.isFinite(stored) && stored > 0 ? clampInboxWidth(stored) : null;
+  } catch (err) {
+    console.error('Unable to read saved inbox width', err);
+    return null;
+  }
+};
+
+const saveInboxWidth = (value) => {
+  try {
+    window.localStorage.setItem(INBOX_WIDTH_STORAGE_KEY, String(value));
+  } catch (err) {
+    console.error('Unable to save inbox width', err);
+  }
+};
+
+const clearStoredInboxWidth = () => {
+  try {
+    window.localStorage.removeItem(INBOX_WIDTH_STORAGE_KEY);
+  } catch (err) {
+    console.error('Unable to clear saved inbox width', err);
+  }
+};
 
 const mergeMessages = (existing, incoming) => {
   const byId = new Map();
@@ -97,7 +128,11 @@ const CommunicationsHub = ({ profileData, immersive = false }) => {
   const [composerError, setComposerError] = useState('');
   const [hasMore, setHasMore] = useState(false);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  const [inboxWidth, setInboxWidth] = useState(readStoredInboxWidth);
+  const [isResizing, setIsResizing] = useState(false);
   const composerRef = useRef(null);
+  const shellRef = useRef(null);
+  const inboxRef = useRef(null);
   const isFirstLoadRef = useRef(true);
 
   const fetchMessages = useCallback(async () => {
@@ -289,9 +324,99 @@ const CommunicationsHub = ({ profileData, immersive = false }) => {
     composerRef.current?.focus();
   };
 
+  const getMaxInboxWidth = useCallback(() => {
+    const shell = shellRef.current;
+    if (!shell) return MAX_INBOX_WIDTH;
+    const width = shell.getBoundingClientRect().width;
+    if (!width) return MAX_INBOX_WIDTH;
+    return Math.max(MIN_INBOX_WIDTH, Math.min(MAX_INBOX_WIDTH, Math.floor(width * 0.55)));
+  }, []);
+
+  const applyInboxWidth = useCallback(
+    (value) => {
+      const next = Math.min(Math.max(Math.round(value), MIN_INBOX_WIDTH), getMaxInboxWidth());
+      setInboxWidth(next);
+      saveInboxWidth(next);
+      return next;
+    },
+    [getMaxInboxWidth],
+  );
+
+  const handleResizeStart = (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const inbox = inboxRef.current;
+    const shell = shellRef.current;
+    if (!inbox || !shell) return;
+    event.preventDefault();
+    const target = event.currentTarget;
+    const startX = event.clientX;
+    const startWidth = Math.round(inbox.getBoundingClientRect().width);
+    const maxWidth = getMaxInboxWidth();
+    let latest = Math.min(Math.max(startWidth, MIN_INBOX_WIDTH), maxWidth);
+    try {
+      target.setPointerCapture(event.pointerId);
+    } catch (err) {
+      console.error('Unable to capture pointer for resize', err);
+    }
+    setIsResizing(true);
+
+    const handleMove = (moveEvent) => {
+      latest = Math.min(
+        Math.max(Math.round(startWidth + (moveEvent.clientX - startX)), MIN_INBOX_WIDTH),
+        maxWidth,
+      );
+      setInboxWidth(latest);
+    };
+    const finish = () => {
+      target.removeEventListener('pointermove', handleMove);
+      target.removeEventListener('pointerup', finish);
+      target.removeEventListener('pointercancel', finish);
+      setIsResizing(false);
+      saveInboxWidth(latest);
+    };
+    target.addEventListener('pointermove', handleMove);
+    target.addEventListener('pointerup', finish);
+    target.addEventListener('pointercancel', finish);
+  };
+
+  const handleResizeReset = () => {
+    setInboxWidth(null);
+    clearStoredInboxWidth();
+  };
+
+  const handleResizeKeyDown = (event) => {
+    const inbox = inboxRef.current;
+    if (!inbox) return;
+    const current = Math.round(inbox.getBoundingClientRect().width);
+    const step = event.shiftKey ? 48 : 16;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      applyInboxWidth(current - step);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      applyInboxWidth(current + step);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      applyInboxWidth(MIN_INBOX_WIDTH);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      applyInboxWidth(getMaxInboxWidth());
+    }
+  };
+
+  useEffect(() => {
+    if (!isResizing) return undefined;
+    document.body.classList.add('comms-is-resizing');
+    return () => document.body.classList.remove('comms-is-resizing');
+  }, [isResizing]);
+
   const shell = (
-    <div className={`comms-shell${immersive ? ' comms-shell--flush' : ''}`}>
-      <aside className="comms-inbox">
+    <div
+      ref={shellRef}
+      className={`comms-shell${immersive ? ' comms-shell--flush' : ''}${isResizing ? ' is-resizing' : ''}`}
+      style={inboxWidth != null ? { '--comms-inbox-width': `${inboxWidth}px` } : undefined}
+    >
+      <aside className="comms-inbox" ref={inboxRef}>
         <div className="comms-inbox__head">
           <div className="comms-inbox__title">
             <h2>Inbox</h2>
@@ -346,6 +471,23 @@ const CommunicationsHub = ({ profileData, immersive = false }) => {
           })}
         </div>
       </aside>
+
+      <div
+        className={`comms-resizer${isResizing ? ' is-dragging' : ''}`}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize conversation list"
+        aria-valuemin={MIN_INBOX_WIDTH}
+        aria-valuemax={MAX_INBOX_WIDTH}
+        aria-valuenow={inboxWidth ?? 300}
+        tabIndex={0}
+        title="Drag to resize · double-click to reset"
+        onPointerDown={handleResizeStart}
+        onDoubleClick={handleResizeReset}
+        onKeyDown={handleResizeKeyDown}
+      >
+        <span className="comms-resizer__grip" aria-hidden="true" />
+      </div>
 
       <section className="comms-main">
         <header className="comms-head">
